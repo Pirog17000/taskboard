@@ -3,6 +3,68 @@ import { Check, ExternalLink } from "lucide-react";
 import { api, type AppInfo } from "../api/client";
 import { LANGUAGES, setLang, t, useLang } from "../lib/i18n";
 
+// Имя пользователя для комментариев хранится на сервере: так оно одинаково во всех браузерах.
+function UserNameSection() {
+  const [name, setName] = useState("");
+  const [saved, setSaved] = useState("");
+  const [status, setStatus] = useState<"idle" | "saved" | "error">("idle");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    api.settings
+      .get()
+      .then((s) => {
+        setName(s.userName);
+        setSaved(s.userName);
+      })
+      .catch(() => {});
+  }, []);
+
+  const save = async () => {
+    const value = name.trim();
+    if (!value || value === saved) {
+      setName(saved);
+      return;
+    }
+    try {
+      const s = await api.settings.update(value);
+      setName(s.userName);
+      setSaved(s.userName);
+      setStatus("saved");
+      setError("");
+    } catch (e) {
+      setStatus("error");
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  return (
+    <section className="space-y-3">
+      <div>
+        <h2 className="text-sm font-medium text-slate-200">{t("settings.userName")}</h2>
+        <p className="text-xs text-slate-500">{t("settings.userNameHint")}</p>
+      </div>
+      <div className="flex items-center gap-3">
+        <input
+          value={name}
+          maxLength={100}
+          onChange={(e) => {
+            setName(e.target.value);
+            setStatus("idle");
+          }}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          className="w-full max-w-xs rounded-md border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+        />
+        {status === "saved" && <span className="text-xs text-green-400">{t("settings.userNameSaved")}</span>}
+      </div>
+      {status === "error" && <p className="text-xs text-red-400">{error}</p>}
+    </section>
+  );
+}
+
 // Настройки интерфейса и сведения о программе. Язык хранится в браузере, версия и ссылка приходят с сервера.
 export default function Settings() {
   const lang = useLang();
@@ -49,6 +111,10 @@ export default function Settings() {
             })}
           </div>
         </section>
+
+        <div className="border-t border-slate-800 pt-6">
+          <UserNameSection />
+        </div>
 
         <section className="space-y-3 border-t border-slate-800 pt-6">
           <h2 className="text-sm font-medium text-slate-200">{t("settings.about")}</h2>

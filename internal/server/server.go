@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -89,6 +87,7 @@ func (s *Server) setupRoutes(webFS fs.FS) {
 			r.Post("/{id}/images", s.uploadImage)
 			r.Post("/{id}/subtasks", s.addSubtask)
 			r.Post("/{id}/questions", s.addQuestion)
+			r.Post("/{id}/comments", s.addComment)
 			r.Get("/{id}/fields", s.getTicketFields)
 			r.Put("/{id}/fields", s.setTicketFields)
 			r.Post("/{id}/dependencies", s.addDependency)
@@ -99,6 +98,7 @@ func (s *Server) setupRoutes(webFS fs.FS) {
 
 		r.Route("/subtasks", func(r chi.Router) {
 			r.Post("/{id}/toggle", s.toggleSubtask)
+			r.Put("/{id}", s.updateSubtask)
 			r.Delete("/{id}", s.deleteSubtask)
 		})
 
@@ -106,6 +106,9 @@ func (s *Server) setupRoutes(webFS fs.FS) {
 			r.Put("/{id}", s.answerQuestion)
 			r.Delete("/{id}", s.deleteQuestion)
 		})
+
+		r.Get("/settings", s.getSettings)
+		r.Put("/settings", s.updateSettings)
 
 		r.Route("/labels", func(r chi.Router) {
 			r.Get("/", s.listLabels)
@@ -613,6 +616,29 @@ func (s *Server) toggleSubtask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, st)
 }
 
+func (s *Server) updateSubtask(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Title string `json:"title"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	st, err := s.store.UpdateSubtaskTitle(chi.URLParam(r, "id"), req.Title)
+	switch {
+	case errors.Is(err, db.ErrEmptySubtask):
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	case errors.Is(err, db.ErrSubtaskNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
 func (s *Server) deleteSubtask(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.DeleteSubtask(chi.URLParam(r, "id")); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
@@ -805,13 +831,8 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid file name")
 		return
 	}
-	dir, err := s.store.MediaDir()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	full := filepath.Join(dir, name)
-	if st, err := os.Stat(full); err != nil || st.IsDir() {
+	full, ok := s.findMedia(name)
+	if !ok {
 		writeError(w, http.StatusNotFound, "image not found (the media folder may have been cleaned)")
 		return
 	}

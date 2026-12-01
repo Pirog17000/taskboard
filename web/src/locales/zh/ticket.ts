@@ -10,6 +10,11 @@ const zh: Record<keyof typeof ru, string> = {
 
   "ticket.section.description": "描述",
   "ticket.section.questions": "问题",
+  "ticket.section.comments": "评论",
+  "ticket.commentPlaceholder": "写评论…（Ctrl+Enter 发送；可粘贴图片）",
+  "ticket.commentSend": "发送",
+  "ticket.commentError": "无法发送评论：{error}",
+  "ticket.subtaskError": "无法保存子任务：{error}",
   "ticket.section.tags": "标签",
   "ticket.section.properties": "属性",
   "ticket.section.fields": "字段",
@@ -70,8 +75,8 @@ const zh: Record<keyof typeof ru, string> = {
   "ticket.create.tags": "标签",
   "ticket.create.tagsPlaceholder": "例如：第一波工作, 计划中的第 4 阶段 123",
   "ticket.create.submit": "创建工单",
-  "ticket.addSubtaskRow": "+ 添加子任务",
   "ticket.create.subtasks": "子任务",
+  "ticket.autosaving": "保存中…",
 };
 
 export default zh;

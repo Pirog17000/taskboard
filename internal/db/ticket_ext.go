@@ -182,6 +182,9 @@ func (s *Store) populate(tickets []models.Ticket, compact bool) error {
 		if err := s.populateQuestions(index, in, args, compact); err != nil {
 			return err
 		}
+		if err := s.populateComments(index, in, args, compact); err != nil {
+			return err
+		}
 		if err := s.populateFields(index, in, args); err != nil {
 			return err
 		}

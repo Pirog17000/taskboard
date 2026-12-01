@@ -26,13 +26,24 @@ func makePNG(w, h int) []byte {
 	return b.Bytes()
 }
 
-func TestDirCreatesNextToDB(t *testing.T) {
-	root := t.TempDir()
-	dir, err := Dir(filepath.Join(root, "sub", "x.db"))
+func TestDirIsNextToExecutable(t *testing.T) {
+	dir, err := Dir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(root, "sub", "media") {
+	exe, _ := os.Executable()
+	if dir != filepath.Join(filepath.Dir(exe), "media") {
+		t.Fatalf("unexpected dir %s", dir)
+	}
+}
+
+func TestDirInCreatesFolder(t *testing.T) {
+	root := t.TempDir()
+	dir, err := DirIn(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != filepath.Join(root, "media") {
 		t.Fatalf("unexpected dir %s", dir)
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {

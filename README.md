@@ -17,8 +17,11 @@ Single binary. SQLite-backed. No Docker, no external database, no runtime depend
 - **Teams** — assign tickets to teams
 - **Tickets** — priority levels, due dates, tags (labels) for grouping into sections such as waves or plan stages, subtasks, dependencies (blocked by), links (relates to, duplicates)
 - **Archive** — hide finished tickets from the board, lists and MCP answers; tags whose tickets are all archived disappear from the filters until you open the archive
+- **Comments** — a discussion thread on every ticket: you write under your own name (set in Settings), agents write as «Агент»; images can be pasted into comments
+- **Manual order** — drag cards up and down inside a column; the order is kept, and new tickets appear at the top of their column. Sorting by creation date or number is available too
+- **Autosave** — ticket edits are saved by themselves; subtask titles and the description are edited in place
 - **CLI** — manage everything from the terminal
-- **MCP Server** — 43 tools for AI-native project management via Model Context Protocol
+- **MCP Server** — 48 tools for AI-native project management via Model Context Protocol
 - **Self-Hosted** — your data stays on your machine in a SQLite database
 - **Single Binary** — download one file for macOS, Linux or Windows, or build from source
 - **Cross-platform** — macOS, Linux, and Windows
@@ -73,6 +76,12 @@ taskboard start
 
 taskboard start --port 8080
 ```
+
+The ticket panel saves your changes by itself, about a second after you stop typing. Click the text of a subtask to rename it (Enter or leaving the field saves, Escape cancels). Click the description to edit it; it returns to the preview when the field loses focus.
+
+Inside a column, drag a card above or below another one to set its place: starting a drag switches the board to the manual order, which is the default. Other sorts (priority, due date, updated, created, number, title, questions) are in the view menu. New tickets are placed at the top of the column they were created in.
+
+Your name for comments is set in **Settings** (default «Пользователь»); it is stored on the server, so it is the same in every browser.
 
 ### CLI
 
@@ -130,13 +139,21 @@ Project → Ticket → Subtask
 
 A ticket has a **Вопросы** (Questions) section under the description: a list of questions, each with a text and an answer field. Agents add questions with `add_question` / `batch_add_questions`; the user answers in the web UI (the answer saves when the field loses focus), and questions can also be added or deleted by hand. Unanswered questions are highlighted in the ticket view and counted on the board card. Agents read the answers with `get_ticket` (`questions`: `id`, `text`, `answer`, `createdAt`, `answeredAt`); `compact` outputs and `list_tickets` report `questionsTotal` / `questionsOpen` (omitted when zero) instead. `answer_question` lets an agent record an answer on the user's behalf; an empty answer marks the question unanswered again. Stored in the `questions` table (migration `005_ticket_questions.sql`, additive).
 
+#### Comments
+
+Every ticket has a **Comments** section in the web UI, below the questions: a thread with author and time. Comments are Markdown; images can be pasted in or dropped in, and are inserted on a new line. Ctrl+Enter sends a comment. Comments written in the web UI are signed with the name from Settings. Agents post with `add_comment` (`ticketId` or `key`, `body`, optional `author`); without `author` the comment is signed «Агент». `get_ticket` returns the comments in `comments` (`id`, `author`, `body`, `createdAt`, oldest first); `compact` output leaves them out. Stored in the `ticket_comments` table (migration `008_ticket_comments.sql`).
+
+#### Subtasks
+
+Subtasks are checklist steps of a ticket. In the web UI a subtask can be renamed by clicking its text. Agents use `list_subtasks` (`id`, `title`, `completed`), `update_subtask` (rename by subtask `id`), `set_subtask_completed` or `toggle_subtask` to check items off, and `delete_subtask` to remove them.
+
 #### Statuses and Links
 
 Ticket statuses, in column order: `triage` (shown as "Needs decision": needs a discussion or decision before it can be planned), `backlog`, `todo`, `in_progress`, `ready_for_review`, `done`, `cancelled`. A ticket in `done` or `cancelled` is closed: a closed blocker no longer blocks the tickets it blocks.
 
 Links connect two tickets with a type. `relates_to` is symmetric and stored once per pair. `duplicates` is directed: marking ticket A as a duplicate of B is `add_link(A, B, duplicates)`; A then shows "duplicate of B" (badge on the card and in the ticket panel) and B shows "duplicated by A". Each link exists once per (from, to, type); deleting a ticket removes its links. The existing `blockedBy` dependencies are separate and unchanged.
 
-#### Available MCP Tools (44)
+#### Available MCP Tools (48)
 
 | Tool                    | Description                                      |
 | ----------------------- | ------------------------------------------------ |
@@ -167,11 +184,16 @@ Links connect two tickets with a type. `relates_to` is symmetric and stored once
 | `remove_dependency`     | Remove a dependency                              |
 | `add_link`              | Link a ticket to another one: `type` `relates_to` (symmetric) or `duplicates` (the ticket is a duplicate of `target`); self-links are rejected |
 | `remove_link`           | Remove a link of the given `type` (for `duplicates`, the ticket is the duplicate) |
+| `archive_tickets`       | Archive tickets: hidden from lists, the board and tag views unless `archived=include` or `archived=only`; `get_ticket` still returns them |
+| `unarchive_tickets`     | Restore archived tickets by `keys` and/or `label` |
+| `ticket_sections`       | One section (`task`, `questions` or `fields`) of many tickets at once, paged and cut to `maxChars` |
 | **Labels (tags)**       |                                                  |
 | `list_labels`           | List all tags                                    |
 | `create_label`          | Create a tag (returns the existing one if the name exists) |
 | `add_label`             | Attach a tag to a ticket by name or ID (created if missing) |
 | `remove_label`          | Detach a tag from a ticket                       |
+| `tag_overview`          | Counts by status and one line per ticket for ONE tag (done and cancelled left out unless `includeClosed=true`) |
+| `tags_overview`         | The same for all tags with a prefix (e.g. `W01:`) in one call |
 | **Board**               |                                                  |
 | `get_board`             | Get full Kanban board grouped by status (optionally filtered by project, tag, `search`, `field`, `unblocked`; `compact` saves tokens) |
 | **Subtasks**            |                                                  |
@@ -179,11 +201,19 @@ Links connect two tickets with a type. `relates_to` is symmetric and stored once
 | `batch_create_subtasks` | Add multiple subtasks to a ticket at once        |
 | `toggle_subtask`        | Toggle subtask completion                        |
 | `delete_subtask`        | Remove a subtask from a ticket                   |
+| `list_subtasks`         | List the subtasks of a ticket in order: `id`, `title`, `completed` |
+| `update_subtask`       | Rename a subtask by its `id`                     |
+| `set_subtask_completed` | Mark a subtask done or not done (safe to repeat) |
 | **Questions**           |                                                  |
 | `add_question`          | Add a question for the user to a ticket          |
 | `batch_add_questions`   | Add several questions to a ticket at once        |
 | `answer_question`       | Set or replace the answer of a question          |
 | `delete_question`       | Remove a question from a ticket                  |
+| **Comments**            |                                                  |
+| `add_comment`          | Add a comment to a ticket; `author` defaults to «Агент» |
+| **Live cards**          |                                                  |
+| `upsert_live_card`      | Create or update a progress card on the board (title, progress bar, status line, up to 4 lines) |
+| `remove_live_card`      | Delete a live progress card by `liveId`          |
 
 Every tool that takes a ticket `id` (or `ticketId`) also accepts a `key` such as `UE-71` (project prefix + number, case-insensitive). Tickets show `blockedBy` (IDs), `blockedByKeys`, `openBlockers` (blockers not closed: neither `done` nor `cancelled`), `links` (compact: key and type; `direction` `out`/`in` for duplicates), `openBlockerKeys` and custom `fields`. `compact: true` drops the description and returns subtasks only as `subtasksDone` / `subtasksTotal` (omitted when zero).
 
@@ -231,11 +261,13 @@ All data is stored in a SQLite database at:
 - **Linux**: `~/.config/taskboard/taskboard.db`
 - **Windows**: `%AppData%\taskboard\taskboard.db`
 
-Migrations run automatically on first start.
+Migrations run automatically on first start. The name shown on your comments is kept in the `settings` table (migration `009_settings.sql`), so it survives restarts and is shared by all browsers.
+
+Images are the exception: they are not in the database. Images uploaded before the move to the executable's folder stay in the old `media` folder next to the database (`%AppData%\taskboard\media` for the default database); they are still served, because the server looks there when a file is not found in the new folder.
 
 ### Images
 
-Ticket descriptions can contain images. Files are stored in a `media` folder next to the database file (for the default database: `%AppData%	askboard\media`, for `--db X`: `media` beside `X`); the database keeps only the relative link `![image](/media/<file>)` inside the description. Allowed: png, jpeg, gif, webp, up to 20 MB (checked by content). Deleting a ticket removes its images; archiving keeps them.
+Ticket descriptions and comments can contain images. Files are stored in a `media` folder next to `taskboard.exe` (the folder of the running executable), whatever database is used. The database keeps only the relative link `![image](/media/<file>)` inside the description. Allowed: png, jpeg, gif, webp, up to 20 MB (checked by content). Deleting a ticket removes its images; archiving keeps them.
 
 Three ways to insert an image in the web UI (description editor): paste from the clipboard (Ctrl+V), drop an image file onto the text, or press **Insert image** and pick a file. After saving, the picture is shown in the ticket; a click opens it full size in a new tab.
 

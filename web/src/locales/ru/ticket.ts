@@ -9,6 +9,11 @@ export default {
 
   "ticket.section.description": "Описание",
   "ticket.section.questions": "Вопросы",
+  "ticket.section.comments": "Комментарии",
+  "ticket.commentPlaceholder": "Написать комментарий… (Ctrl+Enter — отправить; картинку можно вставить)",
+  "ticket.commentSend": "Отправить",
+  "ticket.commentError": "Не удалось отправить комментарий: {error}",
+  "ticket.subtaskError": "Не удалось сохранить подзадачу: {error}",
   "ticket.section.tags": "Теги",
   "ticket.section.properties": "Свойства",
   "ticket.section.fields": "Поля",
@@ -69,6 +74,6 @@ export default {
   "ticket.create.tags": "Теги",
   "ticket.create.tagsPlaceholder": "например: первая волна работ, этап-4 по плану 123",
   "ticket.create.submit": "Создать тикет",
-  "ticket.addSubtaskRow": "+ Добавить подзадачу",
   "ticket.create.subtasks": "Подзадачи",
+  "ticket.autosaving": "Сохранение…",
 };

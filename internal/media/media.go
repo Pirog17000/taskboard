@@ -51,13 +51,28 @@ var extByType = map[string]string{
 	"image/webp": ".webp",
 }
 
-// Dir returns the media folder for a database file (dir(db)/media) and creates it on first use.
-func Dir(dbPath string) (string, error) {
-	dir := filepath.Join(filepath.Dir(dbPath), "media")
+// Dir returns the media folder next to the taskboard executable (<exe dir>/media) and creates it on first use.
+func Dir() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", fmt.Errorf("finding executable: %w", err)
+	}
+	return DirIn(filepath.Dir(exe))
+}
+
+// DirIn returns base/media and creates it on first use.
+func DirIn(base string) (string, error) {
+	dir := filepath.Join(base, "media")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fmt.Errorf("creating media directory: %w", err)
 	}
 	return dir, nil
+}
+
+// LegacyDir is the folder where images were kept before: media next to the database file (in %APPDATA%).
+// It is only read from, as a fallback for links made earlier; nothing is created there.
+func LegacyDir(dbPath string) string {
+	return filepath.Join(filepath.Dir(dbPath), "media")
 }
 
 // Save reads an image from r (at most MaxSize), checks its type by content and stores it as <ticketID>-<random>.<ext>.

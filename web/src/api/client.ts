@@ -44,6 +44,15 @@ export interface Question {
 }
 
 // A link seen from one ticket. direction is set only for duplicates: "out" = this ticket duplicates key, "in" = key duplicates this ticket.
+// Comment on a ticket. Author: the user's name from settings, or "Агент" for comments made through MCP.
+export interface Comment {
+  id: string;
+  ticketId: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
 export interface TicketLink {
   type: string;
   direction?: "out" | "in";
@@ -69,6 +78,7 @@ export interface Ticket {
   labels: Label[];
   subtasks: Subtask[];
   questions?: Question[];
+  comments?: Comment[];
   blockedBy: string[];
   blockedByKeys?: string[];
   openBlockers?: number;
@@ -114,6 +124,11 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 export interface AppInfo {
   version: string;
   repo: string;
+}
+
+// Настройки, которые хранятся на сервере (а не в браузере): имя для комментариев.
+export interface AppSettings {
+  userName: string;
 }
 
 export const api = {
@@ -223,6 +238,11 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ text }),
       }),
+    addComment: (id: string, body: string) =>
+      request<Comment>(`/api/tickets/${id}/comments`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      }),
     addSubtask: (id: string, title: string) =>
       request<Subtask>(`/api/tickets/${id}/subtasks`, {
         method: "POST",
@@ -241,10 +261,24 @@ export const api = {
   },
 
   subtasks: {
+    update: (id: string, title: string) =>
+      request<Subtask>(`/api/subtasks/${id}`, {
+        method: "PUT",
+        body: JSON.stringify({ title }),
+      }),
     toggle: (id: string) =>
       request<Subtask>(`/api/subtasks/${id}/toggle`, { method: "POST" }),
     delete: (id: string) =>
       request<void>(`/api/subtasks/${id}`, { method: "DELETE" }),
+  },
+
+  settings: {
+    get: () => request<AppSettings>("/api/settings"),
+    update: (userName: string) =>
+      request<AppSettings>("/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ userName }),
+      }),
   },
 
   labels: {

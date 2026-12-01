@@ -31,3 +31,6 @@ Thumbs.db
 .vscode/
 *.swp
 *.swo
+
+# Images uploaded by a locally running taskboard (next to the exe)
+/media/

@@ -42,6 +42,8 @@ func setup(t *testing.T) (*Server, *models.Ticket, string) {
 	}
 	t.Cleanup(func() { database.Close() })
 	store := db.NewStore(database)
+	mediaBase := t.TempDir()
+	store.SetMediaBase(mediaBase)
 	p, err := store.CreateProject(models.CreateProjectRequest{Name: "Port", Prefix: "UE"})
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +52,7 @@ func setup(t *testing.T) (*Server, *models.Ticket, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return New(store, nil), tk, filepath.Join(filepath.Dir(dbPath), "media")
+	return New(store, nil), tk, filepath.Join(mediaBase, "media")
 }
 
 func upload(t *testing.T, s *Server, ref string, data []byte) *httptest.ResponseRecorder {

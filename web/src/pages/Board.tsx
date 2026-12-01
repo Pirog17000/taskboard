@@ -6,7 +6,6 @@ import {
   useSensor,
   useSensors,
   useDroppable,
-  useDraggable,
   closestCorners,
   type CollisionDetection,
   type DragStartEvent,
@@ -18,6 +17,7 @@ import {
   SortableContext,
   arrayMove,
   horizontalListSortingStrategy,
+  verticalListSortingStrategy,
   useSortable,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -617,7 +617,7 @@ function DraggableTicket({
   onClick: () => void;
   actions: CardActions;
 }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: ticket.id,
     data: { ticket },
   });
@@ -625,6 +625,7 @@ function DraggableTicket({
   return (
     <div
       ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
       {...listeners}
       {...attributes}
       className={`cursor-grab active:cursor-grabbing ${isDragging ? "opacity-30" : ""}`}
@@ -761,21 +762,26 @@ function Column({
           isOver ? "bg-blue-500/5 ring-1 ring-blue-500/20" : ""
         }`}
       >
-        {tickets.map((ticket) =>
-          ticket.kind === "live" ? (
-            <LiveCard key={ticket.id} ticket={ticket} />
-          ) : (
-            <DraggableTicket
-              key={ticket.id}
-              ticket={ticket}
-              projects={projects}
-              teams={teams}
-              display={display}
-              onClick={() => onTicketClick(ticket)}
-              actions={actions}
-            />
-          )
-        )}
+        <SortableContext
+          items={tickets.filter((t) => t.kind !== "live").map((t) => t.id)}
+          strategy={verticalListSortingStrategy}
+        >
+          {tickets.map((ticket) =>
+            ticket.kind === "live" ? (
+              <LiveCard key={ticket.id} ticket={ticket} />
+            ) : (
+              <DraggableTicket
+                key={ticket.id}
+                ticket={ticket}
+                projects={projects}
+                teams={teams}
+                display={display}
+                onClick={() => onTicketClick(ticket)}
+                actions={actions}
+              />
+            )
+          )}
+        </SortableContext>
         {tickets.length === 0 && (
           <div className="flex items-center justify-center h-24 text-xs text-slate-700 border border-dashed border-slate-800 rounded-lg">
             {t("board.dropHere")}
@@ -985,6 +991,8 @@ export default function Board() {
     }
     const ticket = findTicketById(event.active.id);
     setActiveTicket(ticket ?? null);
+    // Порядок задаёт пользователь: при перетаскивании показываем ручной порядок
+    if (ticket && sort.key !== DEFAULT_SORT.key) setSort(DEFAULT_SORT);
   };
 
   const handleDragOver = (event: DragOverEvent) => {
@@ -992,25 +1000,30 @@ export default function Board() {
     if (!over || active.data.current?.type === COLUMN_DRAG) return;
 
     const activeStatus = findColumnByTicketId(active.id);
-    const overStatus = STATUSES.includes(over.id as string)
-      ? (over.id as string)
-      : findColumnByTicketId(over.id);
+    const overIsZone = STATUSES.includes(over.id as string);
+    const overStatus = overIsZone ? (over.id as string) : findColumnByTicketId(over.id);
 
     if (!activeStatus || !overStatus || activeStatus === overStatus) return;
 
-    setColumns((prev) =>
-      prev.map((col) => {
+    // Переход в другую колонку: вставляем на место карточки, над которой находимся (иначе в конец)
+    setColumns((prev) => {
+      const ticket = prev.flatMap((c) => c.tickets).find((t) => t.id === active.id);
+      if (!ticket) return prev;
+      return prev.map((col) => {
         if (col.status === activeStatus) {
           return { ...col, tickets: col.tickets.filter((t) => t.id !== active.id) };
         }
         if (col.status === overStatus) {
-          const ticket = findTicketById(active.id);
-          if (!ticket) return col;
-          return { ...col, tickets: [...col.tickets, { ...ticket, status: overStatus }] };
+          const moved = { ...ticket, status: overStatus };
+          const overIndex = overIsZone ? -1 : col.tickets.findIndex((t) => t.id === over.id);
+          const tickets = [...col.tickets];
+          if (overIndex < 0) tickets.push(moved);
+          else tickets.splice(overIndex, 0, moved);
+          return { ...col, tickets };
         }
         return col;
-      })
-    );
+      });
+    });
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -1026,21 +1039,46 @@ export default function Board() {
       return;
     }
 
+    const dragged = activeTicket;
     setActiveTicket(null);
 
-    if (!over) return;
+    const id = active.id as string;
+    const status = findColumnByTicketId(id);
+    // Бросили мимо доски или карточка не найдена: вернуть состояние с сервера
+    if (!over || !status || !dragged) {
+      loadBoard();
+      return;
+    }
 
-    const targetStatus = STATUSES.includes(over.id as string)
-      ? (over.id as string)
-      : findColumnByTicketId(over.id);
+    const column = columns.find((c) => c.status === status);
+    const before = column?.tickets ?? [];
+    const oldIndex = before.findIndex((t) => t.id === id);
+    const overIndex = before.findIndex((t) => t.id === over.id);
+    const ordered =
+      overIndex >= 0 && overIndex !== oldIndex ? arrayMove(before, oldIndex, overIndex) : before;
+    if (ordered !== before) {
+      setColumns((prev) => prev.map((c) => (c.status === status ? { ...c, tickets: ordered } : c)));
+    }
 
-    if (!targetStatus) return;
+    // Позиция — середина между соседями; у края — шаг 1000 от соседа (живые карточки не участвуют)
+    const list = ordered.filter((t) => t.kind !== "live");
+    const index = list.findIndex((t) => t.id === id);
+    const prev = list[index - 1];
+    const next = list[index + 1];
+    let position: number | undefined;
+    if (prev && next) position = (prev.position + next.position) / 2;
+    else if (prev) position = prev.position + 1000;
+    else if (next) position = next.position - 1000;
+
+    const statusChanged = status !== dragged.status;
+    if (!statusChanged && ordered === before) return;
 
     try {
-      await api.tickets.move(active.id as string, targetStatus);
+      await api.tickets.move(id, status, position);
     } catch {
-      loadBoard();
+      // ниже loadBoard вернёт сервер в актуальное состояние
     }
+    loadBoard();
   };
 
   const handleTicketClick = (ticket: Ticket) => {

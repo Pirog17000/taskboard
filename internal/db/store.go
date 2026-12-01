@@ -21,6 +21,13 @@ var ErrInvalidStatus = errors.New("invalid ticket status")
 
 type Store struct {
 	db *sql.DB
+	// mediaBase is the folder whose media subfolder holds the images; empty means next to the executable.
+	mediaBase string
+}
+
+// SetMediaBase moves the image folder (base/media) away from the executable's folder, for tests.
+func (s *Store) SetMediaBase(base string) {
+	s.mediaBase = base
 }
 
 func NewStore(database *sql.DB) *Store {
@@ -346,6 +353,13 @@ func (s *Store) CreateTicket(req models.CreateTicketRequest) (*models.Ticket, er
 		priority = "medium"
 	}
 
+	// A new ticket goes to the top of its column: one step above the current first active card
+	var topPos float64
+	s.db.QueryRow(
+		"SELECT COALESCE(MIN(position), 0) - 1000 FROM tickets WHERE status = ? AND archived_at IS NULL AND COALESCE(kind, '') <> ?",
+		status, models.KindLive,
+	).Scan(&topPos)
+
 	t := models.Ticket{
 		ID:          newID(),
 		ProjectID:   req.ProjectID,
@@ -355,7 +369,7 @@ func (s *Store) CreateTicket(req models.CreateTicketRequest) (*models.Ticket, er
 		Description: req.Description,
 		Status:      status,
 		Priority:    priority,
-		Position:    float64(num) * 1000,
+		Position:    topPos,
 		CreatedAt:   time.Now(),
 		UpdatedAt:   time.Now(),
 	}
@@ -497,8 +511,17 @@ func (s *Store) MoveTicket(id string, req models.MoveTicketRequest) (*models.Tic
 	return s.GetTicket(id)
 }
 
-// MediaDir returns the image folder next to the open database file, creating it on first use.
+// MediaDir returns the image folder next to the taskboard executable, creating it on first use.
 func (s *Store) MediaDir() (string, error) {
+	if s.mediaBase != "" {
+		return media.DirIn(s.mediaBase)
+	}
+	return media.Dir()
+}
+
+// LegacyMediaDir returns the image folder used before images moved next to the executable (next to the database).
+// Links made back then still point there, so the server falls back to it when a file is not found.
+func (s *Store) LegacyMediaDir() (string, error) {
 	var file string
 	if err := s.db.QueryRow("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file); err != nil {
 		return "", err
@@ -506,7 +529,7 @@ func (s *Store) MediaDir() (string, error) {
 	if file == "" {
 		return "", fmt.Errorf("database has no file, no media folder")
 	}
-	return media.Dir(file)
+	return media.LegacyDir(file), nil
 }
 
 // compressImages shrinks the still images of a ticket that just became done and rewrites their links in the

@@ -29,7 +29,6 @@ export default function CreateTicketModal({
   const [teamId, setTeamId] = useState("");
   const [tags, setTags] = useState("");
   const [subtasks, setSubtasks] = useState<string[]>([]);
-  const [addingSubtask, setAddingSubtask] = useState(false);
   const [subtaskDraft, setSubtaskDraft] = useState("");
 
   // Moves the typed subtask into the list; the input stays open for the next one
@@ -200,9 +199,9 @@ export default function CreateTicketModal({
               </div>
             ))}
           </div>
-          {addingSubtask ? (
+          <div className="mt-1 flex items-center gap-2.5 px-2 py-1">
+            <Circle className="w-4 h-4 shrink-0 text-slate-700" />
             <input
-              autoFocus
               value={subtaskDraft}
               onChange={(e) => setSubtaskDraft(e.target.value)}
               placeholder={t("ticket.addSubtaskPlaceholder")}
@@ -212,24 +211,12 @@ export default function CreateTicketModal({
                   commitSubtaskDraft();
                 } else if (e.key === "Escape") {
                   setSubtaskDraft("");
-                  setAddingSubtask(false);
                 }
               }}
-              onBlur={() => {
-                commitSubtaskDraft();
-                setAddingSubtask(false);
-              }}
-              className="mt-1 w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              onBlur={commitSubtaskDraft}
+              className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
             />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setAddingSubtask(true)}
-              className="mt-1 inline-flex items-center gap-1 text-sm text-blue-400 hover:text-blue-300 transition-colors"
-            >
-              {t("ticket.addSubtaskRow")}
-            </button>
-          )}
+          </div>
         </div>
         <div className="flex justify-end gap-3 pt-2">
           <button

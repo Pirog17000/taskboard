@@ -1,4 +1,4 @@
-import { useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
 import {
   X,
   Trash2,
@@ -20,7 +20,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Markdown from "react-markdown";
-import { api, type Ticket, type TicketInput, type Project, type Team, type Subtask, type Question, type TicketLink } from "../api/client";
+import { api, type Ticket, type TicketInput, type Project, type Team, type Subtask, type Question, type Comment, type TicketLink } from "../api/client";
 import { STATUSES, STATUS_COLORS, statusLabel, priorityLabel } from "../lib/statuses";
 import { t } from "../lib/i18n";
 import { parseTags, tagNames } from "../lib/tags";
@@ -143,12 +143,18 @@ export default function TicketPanel({
   const [teamId, setTeamId] = useState(ticket.teamId || "");
   const [subtasks, setSubtasks] = useState<Subtask[]>(ticket.subtasks || []);
   const [newSubtask, setNewSubtask] = useState("");
-  const [addingSubtask, setAddingSubtask] = useState(false);
+  const [editingSubtask, setEditingSubtask] = useState<{ id: string; draft: string } | null>(null);
+  const [subtaskError, setSubtaskError] = useState("");
+  const subtaskCancel = useRef(false);
   const [questions, setQuestions] = useState<Question[]>(ticket.questions || []);
   const [answers, setAnswers] = useState<Record<string, string>>(
     Object.fromEntries((ticket.questions || []).map((q) => [q.id, q.answer])),
   );
   const [newQuestion, setNewQuestion] = useState("");
+  const [comments, setComments] = useState<Comment[]>(ticket.comments || []);
+  const [newComment, setNewComment] = useState("");
+  const [postingComment, setPostingComment] = useState(false);
+  const [commentError, setCommentError] = useState("");
   const [tags, setTags] = useState(tagNames(ticket).join(", "));
   const [newTag, setNewTag] = useState("");
   const [fields, setFields] = useState<Record<string, string>>(ticket.fields || {});
@@ -172,24 +178,37 @@ export default function TicketPanel({
 
   const markDirty = () => setDirty(true);
 
+  // Включает режим редактирования описания и ставит курсор в поле (см. ref у textarea).
+  const wantDescFocus = useRef(false);
+  const enterDescWrite = () => {
+    wantDescFocus.current = true;
+    setDescMode("write");
+  };
+
   // Image upload into the description: paste, drop or the button; the Markdown link goes to the cursor.
   const descRef = useRef<HTMLTextAreaElement>(null);
+  const commentRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(0);
   const [imageError, setImageError] = useState("");
 
-  const uploadImages = async (files: File[]) => {
+  // Uploads the images and puts their Markdown links into the text at the cursor, each on its own line.
+  const insertImages = async (
+    files: File[],
+    el: HTMLTextAreaElement | null,
+    apply: (update: (text: string) => string) => void,
+    onInserted?: () => void,
+  ) => {
     const images = files.filter((f) => f.type.startsWith("image/"));
     if (images.length === 0) return;
-    const el = descRef.current;
-    let pos = el ? el.selectionEnd : description.length;
+    let pos = el ? el.selectionEnd : 0;
     setImageError("");
     for (const file of images) {
       setUploading((n) => n + 1);
       try {
         const res = await api.tickets.uploadImage(ticket.id, file);
         const at = pos;
-        setDescription((d) => {
+        apply((d) => {
           const p = Math.min(at, d.length);
           const before = d.slice(0, p);
           const after = d.slice(p);
@@ -198,7 +217,7 @@ export default function TicketPanel({
           return before + pre + res.markdown + post + after;
         });
         pos += (pos > 0 ? 1 : 0) + res.markdown.length;
-        markDirty();
+        onInserted?.();
       } catch (e) {
         setImageError(t("ticket.imageError", { error: e instanceof Error ? e.message : String(e) }));
       } finally {
@@ -206,6 +225,9 @@ export default function TicketPanel({
       }
     }
   };
+
+  const uploadImages = (files: File[]) => insertImages(files, descRef.current, setDescription, markDirty);
+  const uploadCommentImages = (files: File[]) => insertImages(files, commentRef.current, setNewComment);
 
   const onDescPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
@@ -295,6 +317,30 @@ export default function TicketPanel({
     setDirty(false);
   };
 
+  // Autosave: 800 ms after the last change the ticket is saved (any further change restarts the wait)
+  useEffect(() => {
+    if (!dirty) return;
+    const timer = window.setTimeout(() => {
+      onUpdate(ticket.id, {
+        title,
+        description,
+        status,
+        priority,
+        dueDate: dueDate || undefined,
+        teamId: teamId || undefined,
+        labels: parseTags(tags),
+      });
+      setDirty(false);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [dirty, title, description, status, priority, dueDate, teamId, tags, ticket.id, onUpdate]);
+
+  // Closing the panel saves pending changes first, so nothing is lost
+  const closeWithSave = () => {
+    if (dirty) handleSave();
+    onClose();
+  };
+
   const applyFields = (tk: Ticket) => setFields(tk.fields || {});
 
   const applyDependencies = (tk: Ticket) => {
@@ -358,12 +404,31 @@ export default function TicketPanel({
     }
   };
 
-  const handleAddSubtask = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newSubtask.trim()) return;
-    const sub = await api.tickets.addSubtask(ticket.id, newSubtask);
-    setSubtasks((prev) => [...prev, sub]);
+  // Подзадача сохраняется при потере фокуса или по Enter; пустое поле ничего не делает.
+  const saveNewSubtask = async () => {
+    const title = newSubtask.trim();
+    if (!title) return;
     setNewSubtask("");
+    const sub = await api.tickets.addSubtask(ticket.id, title);
+    setSubtasks((prev) => [...prev, sub]);
+  };
+
+  // Сохраняет новое название подзадачи при потере фокуса; Escape отменяет (subtaskCancel).
+  const finishSubtaskEdit = async (sub: Subtask, value: string) => {
+    setEditingSubtask(null);
+    if (subtaskCancel.current) {
+      subtaskCancel.current = false;
+      return;
+    }
+    const title = value.trim();
+    if (!title || title === sub.title) return;
+    try {
+      const updated = await api.subtasks.update(sub.id, title);
+      setSubtasks((prev) => prev.map((s) => (s.id === sub.id ? updated : s)));
+      setSubtaskError("");
+    } catch (e) {
+      setSubtaskError(t("ticket.subtaskError", { error: e instanceof Error ? e.message : String(e) }));
+    }
   };
 
   const handleToggleSubtask = async (id: string) => {
@@ -394,6 +459,22 @@ export default function TicketPanel({
     setNewQuestion("");
   };
 
+  const handleAddComment = async () => {
+    const body = newComment.trim();
+    if (!body || postingComment) return;
+    setPostingComment(true);
+    setCommentError("");
+    try {
+      const c = await api.tickets.addComment(ticket.id, body);
+      setComments((prev) => [...prev, c]);
+      setNewComment("");
+    } catch (e) {
+      setCommentError(t("ticket.commentError", { error: e instanceof Error ? e.message : String(e) }));
+    } finally {
+      setPostingComment(false);
+    }
+  };
+
   const handleDeleteQuestion = async (id: string) => {
     await api.questions.delete(id);
     setQuestions((prev) => prev.filter((q) => q.id !== id));
@@ -401,7 +482,7 @@ export default function TicketPanel({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
-      <div className="absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="absolute inset-0 bg-black/40" onClick={closeWithSave} />
       <div
         className="relative flex h-full flex-col border-l border-slate-800 bg-slate-900"
         style={{ width, maxWidth: "100vw" }}
@@ -440,17 +521,11 @@ export default function TicketPanel({
               ))}
           </div>
           <div className="ml-auto flex items-center gap-1">
-            {dirty && (
-              <button
-                onClick={handleSave}
-                className="mr-1 h-7 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500"
-              >
-                {t("ticket.saveChanges")}
-              </button>
-            )}
+            {dirty && <span className="mr-2 text-xs text-slate-500">{t("ticket.autosaving")}</span>}
             {onArchive && (
               <button
                 onClick={() => {
+                  if (dirty) handleSave();
                   onArchive(ticket.id, !ticket.archivedAt);
                   onClose();
                 }}
@@ -463,6 +538,7 @@ export default function TicketPanel({
             )}
             <button
               onClick={() => {
+                setDirty(false);
                 onDelete(ticket.id);
                 onClose();
               }}
@@ -470,7 +546,7 @@ export default function TicketPanel({
             >
               <Trash2 className="h-4 w-4" />
             </button>
-            <button onClick={onClose} className={ICON_BUTTON} aria-label={t("common.close")}>
+            <button onClick={closeWithSave} className={ICON_BUTTON} aria-label={t("common.close")}>
               <X className="h-4 w-4" />
             </button>
           </div>
@@ -489,10 +565,11 @@ export default function TicketPanel({
             />
 
             <section>
-              <div className="mb-2 flex items-center gap-1">
+              {/* Нажатие на кнопки не уводит фокус из поля описания: иначе режим переключится раньше времени */}
+              <div className="mb-2 flex items-center gap-1" onMouseDown={(e) => e.preventDefault()}>
                 <button
                   type="button"
-                  onClick={() => setDescMode("write")}
+                  onClick={enterDescWrite}
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors ${
                     descMode === "write" ? "bg-slate-800 text-slate-100" : "text-slate-500 hover:text-slate-300"
                   }`}
@@ -537,7 +614,19 @@ export default function TicketPanel({
               </div>
               {descMode === "write" ? (
                 <textarea
-                  ref={descRef}
+                  ref={(el) => {
+                    descRef.current = el;
+                    if (el && wantDescFocus.current) {
+                      wantDescFocus.current = false;
+                      el.focus();
+                      el.setSelectionRange(el.value.length, el.value.length);
+                    }
+                  }}
+                  onBlur={() => {
+                    // Потеря фокуса из-за открытия окна выбора файла не выходит из режима редактирования
+                    if (!document.hasFocus()) return;
+                    setDescMode("preview");
+                  }}
                   onPaste={onDescPaste}
                   onDrop={onDescDrop}
                   value={description}
@@ -550,12 +639,19 @@ export default function TicketPanel({
                   className="min-h-[10rem] w-full resize-y rounded-lg border border-slate-800 bg-slate-950/40 p-3 font-mono text-sm text-slate-300 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               ) : description ? (
-                <div className="prose-card min-h-[10rem] overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/40 p-3">
+                <div
+                  onClick={(e) => {
+                    // Клик по ссылке или картинке открывает их, а не режим редактирования
+                    if ((e.target as HTMLElement).closest("a")) return;
+                    enterDescWrite();
+                  }}
+                  className="prose-card min-h-[10rem] cursor-text overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/40 p-3"
+                >
                   <Markdown components={{ img: DescriptionImage }}>{description}</Markdown>
                 </div>
               ) : (
                 <div
-                  onClick={() => setDescMode("write")}
+                  onClick={enterDescWrite}
                   className="min-h-[10rem] cursor-text rounded-lg border border-slate-800 bg-slate-950/40 p-3 text-sm text-slate-600"
                 >
                   {t("ticket.descEmpty")}
@@ -590,9 +686,35 @@ export default function TicketPanel({
                         <Circle className="h-4 w-4 text-slate-600" />
                       )}
                     </button>
-                    <span className={`flex-1 text-sm ${sub.completed ? "text-slate-600 line-through" : "text-slate-300"}`}>
-                      {sub.title}
-                    </span>
+                    {editingSubtask?.id === sub.id ? (
+                      <input
+                        autoFocus
+                        value={editingSubtask.draft}
+                        onChange={(e) => setEditingSubtask({ id: sub.id, draft: e.target.value })}
+                        onBlur={(e) => void finishSubtaskEdit(sub, e.currentTarget.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.currentTarget.blur();
+                          } else if (e.key === "Escape") {
+                            subtaskCancel.current = true;
+                            e.currentTarget.blur();
+                          }
+                        }}
+                        className={`${FIELD} flex-1 py-0.5 text-sm`}
+                      />
+                    ) : (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setEditingSubtask({ id: sub.id, draft: sub.title })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") setEditingSubtask({ id: sub.id, draft: sub.title });
+                        }}
+                        className={`flex-1 cursor-text text-sm ${sub.completed ? "text-slate-600 line-through" : "text-slate-300"}`}
+                      >
+                        {sub.title}
+                      </span>
+                    )}
                     <button
                       onClick={() => handleDeleteSubtask(sub.id)}
                       className={`opacity-0 group-hover:opacity-100 ${REMOVE_BUTTON}`}
@@ -602,38 +724,25 @@ export default function TicketPanel({
                   </div>
                 ))}
               </div>
-              {addingSubtask ? (
-                <form onSubmit={handleAddSubtask} className="mt-2 flex gap-2">
-                  <input
-                    autoFocus
-                    value={newSubtask}
-                    onChange={(e) => setNewSubtask(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Escape") {
-                        setNewSubtask("");
-                        setAddingSubtask(false);
-                      }
-                    }}
-                    onBlur={() => {
-                      if (!newSubtask.trim()) setAddingSubtask(false);
-                    }}
-                    placeholder={t("ticket.addSubtaskPlaceholder")}
-                    className={FIELD}
-                  />
-                  <button type="submit" className={ADD_BUTTON}>
-                    {t("common.add")}
-                  </button>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingSubtask(true)}
-                  className="mt-1 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-sm text-slate-500 transition-colors hover:bg-slate-800/50 hover:text-slate-300"
-                >
-                  <Circle className="h-3.5 w-3.5" />
-                  {t("ticket.addSubtaskRow")}
-                </button>
-              )}
+              <div className="mt-1 flex items-center gap-2.5 px-1.5 py-1">
+                <Circle className="h-4 w-4 shrink-0 text-slate-700" />
+                <input
+                  value={newSubtask}
+                  onChange={(e) => setNewSubtask(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void saveNewSubtask();
+                    } else if (e.key === "Escape") {
+                      setNewSubtask("");
+                    }
+                  }}
+                  onBlur={() => void saveNewSubtask()}
+                  placeholder={t("ticket.addSubtaskPlaceholder")}
+                  className={FIELD}
+                />
+              </div>
+              {subtaskError && <p className="mt-1 px-1.5 text-xs text-red-400">{subtaskError}</p>}
             </section>
 
             <section>
@@ -684,6 +793,63 @@ export default function TicketPanel({
                   {t("common.add")}
                 </button>
               </form>
+            </section>
+
+            <section>
+              <SectionTitle title={t("ticket.section.comments")} count={comments.length || undefined} />
+              <div className="space-y-2">
+                {comments.map((c) => (
+                  <div key={c.id} className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2">
+                    <div className="mb-1 flex items-baseline gap-2 text-xs">
+                      <span className="font-medium text-slate-300">{c.author}</span>
+                      <span className="text-slate-600">{new Date(c.createdAt).toLocaleString()}</span>
+                    </div>
+                    <div className="prose-card text-sm">
+                      <Markdown components={{ img: DescriptionImage }}>{c.body}</Markdown>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-2 space-y-2">
+                <textarea
+                  ref={commentRef}
+                  value={newComment}
+                  onChange={(e) => setNewComment(e.target.value)}
+                  onPaste={(e) => {
+                    const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+                    if (files.length === 0) return;
+                    e.preventDefault();
+                    void uploadCommentImages(files);
+                  }}
+                  onDrop={(e) => {
+                    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+                    if (files.length === 0) return;
+                    e.preventDefault();
+                    void uploadCommentImages(files);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                      e.preventDefault();
+                      void handleAddComment();
+                    }
+                  }}
+                  rows={3}
+                  placeholder={t("ticket.commentPlaceholder")}
+                  className={`${FIELD} resize-y`}
+                />
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-1 truncate text-xs text-red-400">{commentError || imageError}</span>
+                  {uploading > 0 && <span className="text-xs text-blue-400">{t("ticket.imageUploading")}</span>}
+                  <button
+                    type="button"
+                    onClick={() => void handleAddComment()}
+                    disabled={postingComment || !newComment.trim()}
+                    className={`${ADD_BUTTON} disabled:opacity-40`}
+                  >
+                    {t("ticket.commentSend")}
+                  </button>
+                </div>
+              </div>
             </section>
           </div>
 

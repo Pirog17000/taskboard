@@ -69,6 +69,7 @@ type Ticket struct {
 	Labels        []Label    `json:"labels,omitempty"`
 	Subtasks      []Subtask  `json:"subtasks,omitempty"`
 	Questions     []Question `json:"questions,omitempty"`
+	Comments      []Comment  `json:"comments,omitempty"`
 	BlockedBy     []string   `json:"blockedBy,omitempty"`
 
 	Fields          map[string]string `json:"fields,omitempty"`
@@ -175,6 +176,21 @@ type Question struct {
 	Answer     string     `json:"answer"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	AnsweredAt *time.Time `json:"answeredAt,omitempty"`
+}
+
+// Comment is a note on a ticket. Author is a display name: the user's name from settings, or "Агент" for MCP.
+type Comment struct {
+	ID        string    `json:"id"`
+	TicketID  string    `json:"ticketId"`
+	Author    string    `json:"author"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// CreateCommentRequest: an empty Author means the default author of the caller (the user's name from settings).
+type CreateCommentRequest struct {
+	Author string `json:"author,omitempty"`
+	Body   string `json:"body"`
 }
 
 type TicketDependency struct {

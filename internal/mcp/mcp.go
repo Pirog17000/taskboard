@@ -755,6 +755,17 @@ func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
 		}
 		return s.store.ListSubtasks(id)
 
+	case "update_subtask":
+		var a struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		}
+		json.Unmarshal(args, &a)
+		if a.ID == "" || strings.TrimSpace(a.Title) == "" {
+			return nil, fmt.Errorf("id and title are required")
+		}
+		return s.store.UpdateSubtaskTitle(a.ID, a.Title)
+
 	case "set_subtask_completed":
 		var a struct {
 			ID        string `json:"id"`
@@ -765,6 +776,26 @@ func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
 			return nil, fmt.Errorf("id and completed (true or false) are required")
 		}
 		return s.store.SetSubtaskCompleted(a.ID, *a.Completed)
+
+	case "add_comment":
+		var a struct {
+			ticketRef
+			Body   string `json:"body"`
+			Author string `json:"author"`
+		}
+		json.Unmarshal(args, &a)
+		if strings.TrimSpace(a.Body) == "" {
+			return nil, fmt.Errorf("ticketId (or key) and body are required")
+		}
+		id, err := s.resolve(a.ticketRef)
+		if err != nil {
+			return nil, err
+		}
+		author := strings.TrimSpace(a.Author)
+		if author == "" {
+			author = db.DefaultAgentName
+		}
+		return s.store.AddComment(id, models.CreateCommentRequest{Author: author, Body: a.Body})
 
 	case "add_question":
 		var a struct {
@@ -1083,7 +1114,7 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		},
 		{
 			Name:        "get_ticket",
-			Description: "Get detailed ticket information including subtasks, questions with answers, labels, custom fields, dependencies and links.Accepts the ticket ID or its key (e.g. UE-71). Archived tickets are returned too (field archivedAt). Images linked from the description are listed in the field images (url and absolute file path to open; missing=true when the file was removed from the media folder; not in compact mode).",
+			Description: "Get detailed ticket information including subtasks, questions with answers, comments (author and text), labels, custom fields, dependencies and links.Accepts the ticket ID or its key (e.g. UE-71). Archived tickets are returned too (field archivedAt). Images linked from the description are listed in the field images (url and absolute file path to open; missing=true when the file was removed from the media folder; not in compact mode).",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: ticketProps(map[string]schemaProp{
@@ -1339,6 +1370,18 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 			},
 		},
 		{
+			Name:        "update_subtask",
+			Description: "Rename a subtask (its title text). Use the id from list_subtasks or get_ticket.",
+			InputSchema: jsonSchema{
+				Type: "object",
+				Properties: map[string]schemaProp{
+					"id":    {Type: "string", Description: "Subtask ID (from list_subtasks or get_ticket)"},
+					"title": {Type: "string", Description: "New subtask text"},
+				},
+				Required: []string{"id", "title"},
+			},
+		},
+		{
 			Name:        "set_subtask_completed",
 			Description: "Mark a subtask as done (completed=true) or remove the mark (completed=false). Safe to repeat, unlike toggle_subtask.",
 			InputSchema: jsonSchema{
@@ -1379,6 +1422,19 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 					"text":     {Type: "string", Description: "Question text"},
 				}),
 				Required: []string{"text"},
+			},
+		},
+		{
+			Name:        "add_comment",
+			Description: "Add a comment to a ticket, visible in the web UI with its author and time. get_ticket returns the comments in field comments (author, body). The author defaults to \"Агент\".",
+			InputSchema: jsonSchema{
+				Type: "object",
+				Properties: ticketProps(map[string]schemaProp{
+					"ticketId": {Type: "string", Description: "Ticket ID or key (alternative to id / key)"},
+					"body":     {Type: "string", Description: "Comment text (Markdown)"},
+					"author":   {Type: "string", Description: "Author name shown on the comment; default \"Агент\""},
+				}),
+				Required: []string{"body"},
 			},
 		},
 		{

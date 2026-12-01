@@ -10,6 +10,11 @@ const en: Record<keyof typeof ru, string> = {
 
   "ticket.section.description": "Description",
   "ticket.section.questions": "Questions",
+  "ticket.section.comments": "Comments",
+  "ticket.commentPlaceholder": "Write a comment… (Ctrl+Enter to send; you can paste images)",
+  "ticket.commentSend": "Send",
+  "ticket.commentError": "Could not send the comment: {error}",
+  "ticket.subtaskError": "Could not save the subtask: {error}",
   "ticket.section.tags": "Tags",
   "ticket.section.properties": "Properties",
   "ticket.section.fields": "Fields",
@@ -70,8 +75,8 @@ const en: Record<keyof typeof ru, string> = {
   "ticket.create.tags": "Tags",
   "ticket.create.tagsPlaceholder": "e.g. first wave of work, stage 4 per plan 123",
   "ticket.create.submit": "Create ticket",
-  "ticket.addSubtaskRow": "+ Add subtask",
   "ticket.create.subtasks": "Subtasks",
+  "ticket.autosaving": "Saving…",
 };
 
 export default en;
