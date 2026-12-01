@@ -153,6 +153,22 @@ export const api = {
   },
 
   tickets: {
+    // Uploads a pasted or picked image; returns its address and the Markdown link to insert.
+    uploadImage: async (id: string, file: File): Promise<{ url: string; markdown: string }> => {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await fetch(`/api/tickets/${id}/images`, { method: "POST", body: form });
+      if (!res.ok) {
+        let msg = await res.text();
+        try {
+          msg = JSON.parse(msg).error ?? msg;
+        } catch {
+          // not JSON: keep the raw text
+        }
+        throw new Error(msg);
+      }
+      return res.json();
+    },
     // archived: "only" = archived tickets, "include" = both; no value = active tickets only
     list: (archived?: "only" | "include") =>
       request<Ticket[]>(`/api/tickets${archived ? `?archived=${archived}` : ""}`),
@@ -254,3 +270,12 @@ export const api = {
     },
   },
 };
+
+// Создаёт тикет и сразу его подзадачи по порядку; возвращает созданный тикет
+export async function createTicketWithSubtasks(data: TicketInput, subtasks: string[]): Promise<Ticket> {
+  const ticket = await api.tickets.create(data);
+  for (const title of subtasks) {
+    await api.tickets.addSubtask(ticket.id, title);
+  }
+  return ticket;
+}

@@ -1,18 +1,67 @@
-import { useRef, useState } from "react";
-import { X, Trash2, CheckCircle2, Circle, Pencil, Eye, Archive, ArchiveRestore } from "lucide-react";
+import { useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from "react";
+import {
+  X,
+  Trash2,
+  CheckCircle2,
+  Circle,
+  Pencil,
+  Eye,
+  Archive,
+  ArchiveRestore,
+  ImagePlus,
+  CircleDot,
+  SignalHigh,
+  Users,
+  Calendar,
+  FolderKanban,
+  Tag,
+  Lock,
+  Link2,
+  type LucideIcon,
+} from "lucide-react";
 import Markdown from "react-markdown";
 import { api, type Ticket, type TicketInput, type Project, type Team, type Subtask, type Question, type TicketLink } from "../api/client";
-import { STATUSES, statusLabel, priorityLabel } from "../lib/statuses";
+import { STATUSES, STATUS_COLORS, statusLabel, priorityLabel } from "../lib/statuses";
 import { t } from "../lib/i18n";
 import { parseTags, tagNames } from "../lib/tags";
 import { linkLabel } from "../lib/links";
 
+// Preview of a description image: a click opens the picture full size in a new tab.
+function DescriptionImage({ src, alt }: { src?: string | Blob; alt?: string }) {
+  // The media folder may be cleaned by hand: a missing file shows a neutral placeholder, not a broken icon.
+  const [missing, setMissing] = useState(false);
+  if (typeof src !== "string") return null;
+  if (missing) {
+    return (
+      <span className="inline-block rounded border border-dashed border-slate-600 px-2 py-1 text-xs italic text-slate-500">
+        {t("ticket.imageMissing")}
+      </span>
+    );
+  }
+  return (
+    <a href={src} target="_blank" rel="noreferrer" title={t("ticket.imageOpen")}>
+      <img src={src} alt={alt} loading="lazy" onError={() => setMissing(true)} />
+    </a>
+  );
+}
+
 const PRIORITIES = ["urgent", "high", "medium", "low"];
 
-// Ширина панели: по умолчанию 640px, хранится в localStorage.
+// Стиль в духе Linear: тихие поля, которые подсвечиваются при наведении и фокусе.
+const FIELD =
+  "w-full rounded-md border border-transparent bg-slate-800/60 px-2 py-1 text-sm text-slate-200 placeholder:text-slate-600 hover:border-slate-700 focus:border-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const PILL =
+  "h-7 min-w-0 cursor-pointer rounded-md bg-slate-800/60 px-2 text-sm text-slate-200 hover:bg-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500";
+const ICON_BUTTON =
+  "flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-500 transition-colors hover:bg-slate-800 hover:text-slate-200";
+const ADD_BUTTON =
+  "shrink-0 rounded-md bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-300 transition-colors hover:bg-slate-700";
+const REMOVE_BUTTON = "text-slate-600 transition-all hover:text-red-400";
+
+// Ширина панели: по умолчанию 960px (две колонки), хранится в localStorage.
 const WIDTH_KEY = "taskboard.ticketPanelWidth";
-const DEFAULT_WIDTH = 640;
-const MIN_WIDTH = 420;
+const DEFAULT_WIDTH = 960;
+const MIN_WIDTH = 640;
 
 function clampWidth(w: number): number {
   const max = Math.max(MIN_WIDTH, window.innerWidth - 80);
@@ -37,8 +86,8 @@ function saveWidth(w: number) {
   }
 }
 
-// Заголовок секции: цветная полоска слева, счётчик справа.
-function SectionHeader({
+// Подзаголовок блока: тихий, со счётчиком справа.
+function SectionTitle({
   title,
   count,
   warning,
@@ -48,20 +97,26 @@ function SectionHeader({
   warning?: string;
 }) {
   return (
-    <h4 className="mb-2 flex items-center gap-2 border-l-2 border-blue-500/60 pl-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+    <div className="mb-2 flex items-center gap-2 text-xs font-medium text-slate-500">
       <span>{title}</span>
-      {warning && (
-        <span className="normal-case tracking-normal font-normal text-amber-400">{warning}</span>
-      )}
-      {count !== undefined && (
-        <span className="ml-auto normal-case tracking-normal font-normal text-slate-500">{count}</span>
-      )}
-    </h4>
+      {warning && <span className="font-normal text-amber-400">{warning}</span>}
+      {count !== undefined && <span className="font-normal tabular-nums text-slate-600">{count}</span>}
+    </div>
   );
 }
 
-// Все секции, кроме первой, отделяются линией сверху.
-const SECTION = "border-t border-slate-800 pt-3";
+// Строка свойства: иконка и подпись слева, значение справа (как в Linear).
+function PropRow({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 py-0.5">
+      <span className="flex w-24 shrink-0 items-center gap-2 text-xs text-slate-500">
+        <Icon className="h-3.5 w-3.5" />
+        {label}
+      </span>
+      <div className="min-w-0 flex-1">{children}</div>
+    </div>
+  );
+}
 
 export default function TicketPanel({
   ticket,
@@ -88,6 +143,7 @@ export default function TicketPanel({
   const [teamId, setTeamId] = useState(ticket.teamId || "");
   const [subtasks, setSubtasks] = useState<Subtask[]>(ticket.subtasks || []);
   const [newSubtask, setNewSubtask] = useState("");
+  const [addingSubtask, setAddingSubtask] = useState(false);
   const [questions, setQuestions] = useState<Question[]>(ticket.questions || []);
   const [answers, setAnswers] = useState<Record<string, string>>(
     Object.fromEntries((ticket.questions || []).map((q) => [q.id, q.answer])),
@@ -116,9 +172,59 @@ export default function TicketPanel({
 
   const markDirty = () => setDirty(true);
 
+  // Image upload into the description: paste, drop or the button; the Markdown link goes to the cursor.
+  const descRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(0);
+  const [imageError, setImageError] = useState("");
+
+  const uploadImages = async (files: File[]) => {
+    const images = files.filter((f) => f.type.startsWith("image/"));
+    if (images.length === 0) return;
+    const el = descRef.current;
+    let pos = el ? el.selectionEnd : description.length;
+    setImageError("");
+    for (const file of images) {
+      setUploading((n) => n + 1);
+      try {
+        const res = await api.tickets.uploadImage(ticket.id, file);
+        const at = pos;
+        setDescription((d) => {
+          const p = Math.min(at, d.length);
+          const before = d.slice(0, p);
+          const after = d.slice(p);
+          const pre = before && !before.endsWith("\n") ? "\n" : "";
+          const post = after && !after.startsWith("\n") ? "\n" : "";
+          return before + pre + res.markdown + post + after;
+        });
+        pos += (pos > 0 ? 1 : 0) + res.markdown.length;
+        markDirty();
+      } catch (e) {
+        setImageError(t("ticket.imageError", { error: e instanceof Error ? e.message : String(e) }));
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+  };
+
+  const onDescPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.files).filter((f) => f.type.startsWith("image/"));
+    if (files.length === 0) return;
+    e.preventDefault();
+    void uploadImages(files);
+  };
+
+  const onDescDrop = (e: DragEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+    if (files.length === 0) return;
+    e.preventDefault();
+    void uploadImages(files);
+  };
+
   const tagList = parseTags(tags);
   const unansweredCount = questions.filter((q) => !q.answer.trim()).length;
   const subtasksDone = subtasks.filter((s) => s.completed).length;
+  const projectName = projects.find((p) => p.id === ticket.projectId)?.name || "—";
 
   const labelFor = (name: string) => ticket.labels?.find((l) => l.name === name);
 
@@ -297,10 +403,10 @@ export default function TicketPanel({
     <div className="fixed inset-0 z-50 flex justify-end">
       <div className="absolute inset-0 bg-black/40" onClick={onClose} />
       <div
-        className="relative h-full bg-slate-900 border-l border-slate-700"
+        className="relative flex h-full flex-col border-l border-slate-800 bg-slate-900"
         style={{ width, maxWidth: "100vw" }}
       >
-        {/* Ручка изменения ширины: перетаскивание, двойной клик — сброс на 640px. */}
+        {/* Ручка изменения ширины: перетаскивание, двойной клик — сброс на стандартную ширину. */}
         <div
           role="separator"
           aria-orientation="vertical"
@@ -314,95 +420,126 @@ export default function TicketPanel({
           className="absolute inset-y-0 left-0 z-20 w-1.5 -translate-x-1/2 cursor-col-resize touch-none hover:bg-blue-500/50"
         />
 
-        <div className="h-full overflow-y-auto">
-          <div className="sticky top-0 z-10 bg-slate-900 border-b border-slate-800 px-4 py-2.5 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-mono text-slate-500">
-                {ticket.projectPrefix}-{ticket.number}
-              </span>
-              {links
-                .filter((l) => l.type === "duplicates" && l.direction === "out")
-                .map((l) => (
-                  <span
-                    key={l.key}
-                    className="inline-flex items-center rounded bg-orange-500/10 px-1.5 py-0.5 text-[11px] font-medium text-orange-400"
-                  >
-                    {t("ticket.duplicateOf", { key: l.key })}
-                  </span>
-                ))}
-            </div>
-            <div className="flex items-center gap-2">
-              {onArchive && (
-                <button
-                  onClick={() => {
-                    onArchive(ticket.id, !ticket.archivedAt);
-                    onClose();
-                  }}
-                  title={ticket.archivedAt ? t("ticket.unarchive") : t("ticket.archiveHint")}
-                  aria-label={ticket.archivedAt ? t("ticket.unarchive") : t("ticket.archive")}
-                  className="text-slate-500 hover:text-slate-300 transition-colors"
+        {/* Верхняя строка: хлебные крошки слева, действия справа */}
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-slate-800 px-4">
+          <div className="flex min-w-0 items-center gap-2 text-sm text-slate-500">
+            <span className="truncate">{projectName}</span>
+            <span className="text-slate-700">/</span>
+            <span className="font-mono text-slate-300">
+              {ticket.projectPrefix}-{ticket.number}
+            </span>
+            {links
+              .filter((l) => l.type === "duplicates" && l.direction === "out")
+              .map((l) => (
+                <span
+                  key={l.key}
+                  className="inline-flex items-center rounded bg-orange-500/10 px-1.5 py-0.5 text-[11px] font-medium text-orange-400"
                 >
-                  {ticket.archivedAt ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
-                </button>
-              )}
+                  {t("ticket.duplicateOf", { key: l.key })}
+                </span>
+              ))}
+          </div>
+          <div className="ml-auto flex items-center gap-1">
+            {dirty && (
+              <button
+                onClick={handleSave}
+                className="mr-1 h-7 rounded-md bg-blue-600 px-3 text-xs font-medium text-white transition-colors hover:bg-blue-500"
+              >
+                {t("ticket.saveChanges")}
+              </button>
+            )}
+            {onArchive && (
               <button
                 onClick={() => {
-                  onDelete(ticket.id);
+                  onArchive(ticket.id, !ticket.archivedAt);
                   onClose();
                 }}
-                className="text-slate-500 hover:text-red-400 transition-colors"
+                title={ticket.archivedAt ? t("ticket.unarchive") : t("ticket.archiveHint")}
+                aria-label={ticket.archivedAt ? t("ticket.unarchive") : t("ticket.archive")}
+                className={ICON_BUTTON}
               >
-                <Trash2 className="w-4 h-4" />
+                {ticket.archivedAt ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
               </button>
-              <button
-                onClick={onClose}
-                className="text-slate-500 hover:text-slate-300 transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+            )}
+            <button
+              onClick={() => {
+                onDelete(ticket.id);
+                onClose();
+              }}
+              className={`${ICON_BUTTON} hover:text-red-400`}
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+            <button onClick={onClose} className={ICON_BUTTON} aria-label={t("common.close")}>
+              <X className="h-4 w-4" />
+            </button>
           </div>
+        </div>
 
-          <div className="px-4 py-3 space-y-3">
+        <div className="flex min-h-0 flex-1">
+          {/* Основная колонка: заголовок, описание, подзадачи, вопросы */}
+          <div className="min-w-0 flex-1 space-y-8 overflow-y-auto px-8 py-6">
             <input
               value={title}
               onChange={(e) => {
                 setTitle(e.target.value);
                 markDirty();
               }}
-              className="w-full bg-transparent text-lg font-semibold text-white focus:outline-none"
+              className="w-full bg-transparent text-2xl font-semibold leading-tight text-slate-100 placeholder:text-slate-600 focus:outline-none"
             />
 
-            <div>
-              <SectionHeader title={t("ticket.section.description")} />
-              <div className="flex items-center gap-1 mb-1">
+            <section>
+              <div className="mb-2 flex items-center gap-1">
                 <button
                   type="button"
                   onClick={() => setDescMode("write")}
-                  className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md transition-colors ${
-                    descMode === "write"
-                      ? "bg-slate-700 text-white"
-                      : "text-slate-500 hover:text-slate-300"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors ${
+                    descMode === "write" ? "bg-slate-800 text-slate-100" : "text-slate-500 hover:text-slate-300"
                   }`}
                 >
-                  <Pencil className="w-3 h-3" />
+                  <Pencil className="h-3 w-3" />
                   {t("ticket.descWrite")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setDescMode("preview")}
-                  className={`inline-flex items-center gap-1 px-2 py-1 text-xs rounded-md transition-colors ${
-                    descMode === "preview"
-                      ? "bg-slate-700 text-white"
-                      : "text-slate-500 hover:text-slate-300"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs transition-colors ${
+                    descMode === "preview" ? "bg-slate-800 text-slate-100" : "text-slate-500 hover:text-slate-300"
                   }`}
                 >
-                  <Eye className="w-3 h-3" />
+                  <Eye className="h-3 w-3" />
                   {t("ticket.descPreview")}
                 </button>
+                <button
+                  type="button"
+                  title={t("ticket.imageHint")}
+                  onClick={() => {
+                    setDescMode("write");
+                    fileInputRef.current?.click();
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-500 transition-colors hover:text-slate-300"
+                >
+                  <ImagePlus className="h-3 w-3" />
+                  {t("ticket.imageButton")}
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/gif,image/webp"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    void uploadImages(Array.from(e.target.files ?? []));
+                    e.target.value = "";
+                  }}
+                />
+                {uploading > 0 && <span className="ml-2 text-xs text-blue-400">{t("ticket.imageUploading")}</span>}
               </div>
               {descMode === "write" ? (
                 <textarea
+                  ref={descRef}
+                  onPaste={onDescPaste}
+                  onDrop={onDescDrop}
                   value={description}
                   onChange={(e) => {
                     setDescription(e.target.value);
@@ -410,24 +547,97 @@ export default function TicketPanel({
                   }}
                   rows={8}
                   placeholder={t("ticket.descPlaceholder")}
-                  className="w-full bg-slate-800/50 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-slate-300 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500 resize-y font-mono min-h-[10.5rem]"
+                  className="min-h-[10rem] w-full resize-y rounded-lg border border-slate-800 bg-slate-950/40 p-3 font-mono text-sm text-slate-300 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 />
               ) : description ? (
-                <div className="prose-card bg-slate-800/50 border border-slate-700 rounded-lg px-2.5 py-1.5 min-h-[10.5rem] overflow-y-auto">
-                  <Markdown>{description}</Markdown>
+                <div className="prose-card min-h-[10rem] overflow-y-auto rounded-lg border border-slate-800 bg-slate-950/40 p-3">
+                  <Markdown components={{ img: DescriptionImage }}>{description}</Markdown>
                 </div>
               ) : (
                 <div
                   onClick={() => setDescMode("write")}
-                  className="bg-slate-800/50 border border-slate-700 rounded-lg px-2.5 py-1.5 min-h-[10.5rem] text-sm text-slate-600 cursor-text"
+                  className="min-h-[10rem] cursor-text rounded-lg border border-slate-800 bg-slate-950/40 p-3 text-sm text-slate-600"
                 >
                   {t("ticket.descEmpty")}
                 </div>
               )}
-            </div>
+              {imageError && <p className="mt-1 text-xs text-red-400">{imageError}</p>}
+            </section>
 
-            <div className={SECTION}>
-              <SectionHeader
+            <section>
+              <SectionTitle
+                title={t("ticket.section.subtasks")}
+                count={subtasks.length > 0 ? `${subtasksDone}/${subtasks.length}` : undefined}
+              />
+              {subtasks.length > 0 && (
+                <div className="mb-2 h-1 overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full rounded-full bg-blue-500 transition-all"
+                    style={{ width: `${Math.round((subtasksDone / subtasks.length) * 100)}%` }}
+                  />
+                </div>
+              )}
+              <div className="space-y-0.5">
+                {subtasks.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="group flex items-center gap-2.5 rounded-md px-1.5 py-1 hover:bg-slate-800/50"
+                  >
+                    <button onClick={() => handleToggleSubtask(sub.id)} className="shrink-0">
+                      {sub.completed ? (
+                        <CheckCircle2 className="h-4 w-4 text-green-500" />
+                      ) : (
+                        <Circle className="h-4 w-4 text-slate-600" />
+                      )}
+                    </button>
+                    <span className={`flex-1 text-sm ${sub.completed ? "text-slate-600 line-through" : "text-slate-300"}`}>
+                      {sub.title}
+                    </span>
+                    <button
+                      onClick={() => handleDeleteSubtask(sub.id)}
+                      className={`opacity-0 group-hover:opacity-100 ${REMOVE_BUTTON}`}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              {addingSubtask ? (
+                <form onSubmit={handleAddSubtask} className="mt-2 flex gap-2">
+                  <input
+                    autoFocus
+                    value={newSubtask}
+                    onChange={(e) => setNewSubtask(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setNewSubtask("");
+                        setAddingSubtask(false);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (!newSubtask.trim()) setAddingSubtask(false);
+                    }}
+                    placeholder={t("ticket.addSubtaskPlaceholder")}
+                    className={FIELD}
+                  />
+                  <button type="submit" className={ADD_BUTTON}>
+                    {t("common.add")}
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAddingSubtask(true)}
+                  className="mt-1 inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-sm text-slate-500 transition-colors hover:bg-slate-800/50 hover:text-slate-300"
+                >
+                  <Circle className="h-3.5 w-3.5" />
+                  {t("ticket.addSubtaskRow")}
+                </button>
+              )}
+            </section>
+
+            <section>
+              <SectionTitle
                 title={t("ticket.section.questions")}
                 count={questions.length}
                 warning={unansweredCount > 0 ? t("ticket.unanswered", { count: unansweredCount }) : undefined}
@@ -438,19 +648,17 @@ export default function TicketPanel({
                   return (
                     <div
                       key={q.id}
-                      className={`group rounded-lg border px-2.5 py-1.5 ${
-                        unanswered
-                          ? "border-amber-500/50 bg-amber-500/5"
-                          : "border-slate-700 bg-slate-800/50"
+                      className={`group rounded-lg border px-3 py-2 ${
+                        unanswered ? "border-amber-500/50 bg-amber-500/5" : "border-slate-800 bg-slate-950/40"
                       }`}
                     >
                       <div className="flex items-start gap-2">
-                        <p className="flex-1 text-sm text-slate-200 whitespace-pre-wrap">{q.text}</p>
+                        <p className="flex-1 whitespace-pre-wrap text-sm text-slate-200">{q.text}</p>
                         <button
                           onClick={() => handleDeleteQuestion(q.id)}
-                          className="opacity-0 group-hover:opacity-100 text-slate-600 hover:text-red-400 transition-all"
+                          className={`opacity-0 group-hover:opacity-100 ${REMOVE_BUTTON}`}
                         >
-                          <X className="w-3.5 h-3.5" />
+                          <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
                       <textarea
@@ -459,7 +667,7 @@ export default function TicketPanel({
                         onBlur={() => handleSaveAnswer(q.id)}
                         rows={2}
                         placeholder={t("ticket.answerPlaceholder")}
-                        className="mt-1.5 w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500 resize-y"
+                        className={`${FIELD} mt-1.5 resize-y`}
                       />
                     </div>
                   );
@@ -470,20 +678,89 @@ export default function TicketPanel({
                   value={newQuestion}
                   onChange={(e) => setNewQuestion(e.target.value)}
                   placeholder={t("ticket.addQuestionPlaceholder")}
-                  className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className={FIELD}
                 />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition-colors"
-                >
+                <button type="submit" className={ADD_BUTTON}>
                   {t("common.add")}
                 </button>
               </form>
+            </section>
+          </div>
+
+          {/* Колонка свойств */}
+          <aside className="w-72 shrink-0 space-y-6 overflow-y-auto border-l border-slate-800 bg-slate-950/30 px-4 py-6">
+            <div className="space-y-0.5">
+              <PropRow icon={CircleDot} label={t("ticket.status")}>
+                <span className="inline-flex items-center gap-2">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${STATUS_COLORS[status] ?? "bg-slate-500"}`} />
+                  <select
+                    value={status}
+                    onChange={(e) => {
+                      setStatus(e.target.value);
+                      markDirty();
+                    }}
+                    className={PILL}
+                  >
+                    {STATUSES.map((s) => (
+                      <option key={s} value={s}>
+                        {statusLabel(s)}
+                      </option>
+                    ))}
+                  </select>
+                </span>
+              </PropRow>
+              <PropRow icon={SignalHigh} label={t("ticket.priority")}>
+                <select
+                  value={priority}
+                  onChange={(e) => {
+                    setPriority(e.target.value);
+                    markDirty();
+                  }}
+                  className={PILL}
+                >
+                  {PRIORITIES.map((p) => (
+                    <option key={p} value={p}>
+                      {priorityLabel(p)}
+                    </option>
+                  ))}
+                </select>
+              </PropRow>
+              <PropRow icon={Users} label={t("ticket.team")}>
+                <select
+                  value={teamId}
+                  onChange={(e) => {
+                    setTeamId(e.target.value);
+                    markDirty();
+                  }}
+                  className={PILL}
+                >
+                  <option value="">{t("common.none")}</option>
+                  {teams.map((tm) => (
+                    <option key={tm.id} value={tm.id}>
+                      {tm.name}
+                    </option>
+                  ))}
+                </select>
+              </PropRow>
+              <PropRow icon={Calendar} label={t("ticket.dueDate")}>
+                <input
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => {
+                    setDueDate(e.target.value);
+                    markDirty();
+                  }}
+                  className={PILL}
+                />
+              </PropRow>
+              <PropRow icon={FolderKanban} label={t("ticket.project")}>
+                <span className="block truncate px-2 text-sm text-slate-300">{projectName}</span>
+              </PropRow>
             </div>
 
-            <div className={SECTION}>
-              <SectionHeader title={t("ticket.section.tags")} count={tagList.length} />
-              <div className="flex flex-wrap gap-1 mb-1">
+            <div>
+              <SectionTitle title={t("ticket.section.tags")} count={tagList.length} />
+              <div className="mb-2 flex flex-wrap gap-1">
                 {tagList.map((name) => {
                   const label = labelFor(name);
                   return (
@@ -494,14 +771,15 @@ export default function TicketPanel({
                       }`}
                       style={label?.color ? { backgroundColor: label.color + "1a", color: label.color } : undefined}
                     >
+                      <Tag className="h-3 w-3 opacity-70" />
                       {name}
                       <button
                         type="button"
                         onClick={() => removeTag(name)}
                         aria-label={t("ticket.removeTag", { name })}
-                        className="opacity-70 hover:opacity-100 transition-opacity"
+                        className="opacity-70 transition-opacity hover:opacity-100"
                       >
-                        <X className="w-3 h-3" />
+                        <X className="h-3 w-3" />
                       </button>
                     </span>
                   );
@@ -512,220 +790,115 @@ export default function TicketPanel({
                 onChange={(e) => setNewTag(e.target.value)}
                 onKeyDown={handleTagKeyDown}
                 placeholder={t("ticket.addTagPlaceholder")}
-                className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                className={FIELD}
               />
             </div>
 
-            <div className={SECTION}>
-              <SectionHeader title={t("ticket.section.properties")} />
-              <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">
-                    {t("ticket.status")}
-                  </label>
-                  <select
-                    value={status}
-                    onChange={(e) => {
-                      setStatus(e.target.value);
-                      markDirty();
-                    }}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  >
-                    {STATUSES.map((s) => (
-                      <option key={s} value={s}>
-                        {statusLabel(s)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">
-                    {t("ticket.priority")}
-                  </label>
-                  <select
-                    value={priority}
-                    onChange={(e) => {
-                      setPriority(e.target.value);
-                      markDirty();
-                    }}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500 capitalize"
-                  >
-                    {PRIORITIES.map((p) => (
-                      <option key={p} value={p}>
-                        {priorityLabel(p)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">
-                    {t("ticket.dueDate")}
-                  </label>
-                  <input
-                    type="date"
-                    value={dueDate}
-                    onChange={(e) => {
-                      setDueDate(e.target.value);
-                      markDirty();
-                    }}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">
-                    {t("ticket.team")}
-                  </label>
-                  <select
-                    value={teamId}
-                    onChange={(e) => {
-                      setTeamId(e.target.value);
-                      markDirty();
-                    }}
-                    className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
-                  >
-                    <option value="">{t("common.none")}</option>
-                    {teams.map((tm) => (
-                      <option key={tm.id} value={tm.id}>
-                        {tm.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-500 mb-1">
-                    {t("ticket.project")}
-                  </label>
-                  <div className="text-sm text-slate-400 px-2.5 py-1.5">
-                    {projects.find((p) => p.id === ticket.projectId)?.name || "—"}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {dirty && (
-              <button
-                onClick={handleSave}
-                className="w-full px-4 py-2 text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors"
-              >
-                {t("ticket.saveChanges")}
-              </button>
-            )}
-
-            <div className={SECTION}>
-              <SectionHeader title={t("ticket.section.fields")} />
+            <div>
+              <SectionTitle title={t("ticket.section.fields")} />
               <div className="space-y-1">
                 {Object.keys(fields)
                   .sort()
                   .map((name) => (
-                    <div key={name} className="flex items-center gap-2">
-                      <span className="w-28 shrink-0 truncate text-sm text-slate-500" title={name}>
+                    <div key={name} className="group flex items-center gap-2">
+                      <span className="w-20 shrink-0 truncate text-xs text-slate-500" title={name}>
                         {name}
                       </span>
                       <input
                         value={fields[name]}
                         onChange={(e) => setFields((prev) => ({ ...prev, [name]: e.target.value }))}
                         onBlur={() => handleSaveField(name, fields[name])}
-                        className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                        className={FIELD}
                       />
-                      <button
-                        onClick={() => handleSaveField(name, "")}
-                        className="text-slate-600 hover:text-red-400 transition-colors"
-                      >
-                        <X className="w-3.5 h-3.5" />
+                      <button onClick={() => handleSaveField(name, "")} className={REMOVE_BUTTON}>
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   ))}
               </div>
-              <form onSubmit={handleAddField} className="mt-2 flex gap-2">
-                <input
-                  value={newFieldName}
-                  onChange={(e) => setNewFieldName(e.target.value)}
-                  placeholder={t("ticket.fieldNamePlaceholder")}
-                  className="w-40 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-                <input
-                  value={newFieldValue}
-                  onChange={(e) => setNewFieldValue(e.target.value)}
-                  placeholder={t("ticket.fieldValuePlaceholder")}
-                  className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition-colors"
-                >
-                  {t("common.add")}
-                </button>
+              <form onSubmit={handleAddField} className="mt-2 space-y-1.5">
+                <div className="flex gap-1.5">
+                  <input
+                    value={newFieldName}
+                    onChange={(e) => setNewFieldName(e.target.value)}
+                    placeholder={t("ticket.fieldNamePlaceholder")}
+                    className={FIELD}
+                  />
+                  <input
+                    value={newFieldValue}
+                    onChange={(e) => setNewFieldValue(e.target.value)}
+                    placeholder={t("ticket.fieldValuePlaceholder")}
+                    className={FIELD}
+                  />
+                </div>
+                <div className="flex justify-end">
+                  <button type="submit" className={ADD_BUTTON}>
+                    {t("common.add")}
+                  </button>
+                </div>
               </form>
             </div>
 
-            <div className={SECTION}>
-              <SectionHeader title={t("ticket.section.dependencies")} />
+            <div>
+              <SectionTitle title={t("ticket.section.dependencies")} />
               <div className="space-y-1">
                 {blockedByKeys.map((key) => (
-                  <div
-                    key={key}
-                    className="flex items-center gap-2.5 group px-2 py-1.5 rounded-md hover:bg-slate-800/50"
-                  >
-                    <span className="text-sm font-mono text-slate-300">{key}</span>
-                    <span
-                      className={`text-xs ${openBlockerKeys.includes(key) ? "text-red-400" : "text-green-500"}`}
-                    >
+                  <div key={key} className="group flex items-center gap-2 rounded-md px-1 py-1 hover:bg-slate-800/50">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                    <span className="font-mono text-sm text-slate-300">{key}</span>
+                    <span className={`text-xs ${openBlockerKeys.includes(key) ? "text-red-400" : "text-green-500"}`}>
                       {openBlockerKeys.includes(key) ? t("ticket.blocking") : t("ticket.blockerDone")}
                     </span>
                     <button
                       onClick={() => handleRemoveDependency(key)}
-                      className="ml-auto opacity-0 group-hover:opacity-100 text-slate-600 hover:text-red-400 transition-all"
+                      className={`ml-auto opacity-0 group-hover:opacity-100 ${REMOVE_BUTTON}`}
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ))}
-                {blockedByKeys.length === 0 && (
-                  <div className="px-2 text-sm text-slate-600">{t("ticket.noBlockers")}</div>
-                )}
+                {blockedByKeys.length === 0 && <div className="px-1 text-xs text-slate-600">{t("ticket.noBlockers")}</div>}
               </div>
-              <form onSubmit={handleAddDependency} className="mt-2 flex gap-2">
+              <form onSubmit={handleAddDependency} className="mt-2 flex gap-1.5">
                 <input
                   value={newBlocker}
                   onChange={(e) => setNewBlocker(e.target.value)}
                   placeholder={t("ticket.blockerPlaceholder")}
-                  className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className={FIELD}
                 />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition-colors"
-                >
+                <button type="submit" className={ADD_BUTTON}>
                   {t("common.add")}
                 </button>
               </form>
               {depError && <p className="mt-1 text-xs text-red-400">{depError}</p>}
             </div>
 
-            <div className={SECTION}>
-              <SectionHeader title={t("ticket.section.links")} />
+            <div>
+              <SectionTitle title={t("ticket.section.links")} />
               <div className="space-y-1">
                 {links.map((link) => (
                   <div
                     key={`${link.type}-${link.direction ?? ""}-${link.key}`}
-                    className="flex items-center gap-2.5 group px-2 py-1.5 rounded-md hover:bg-slate-800/50"
+                    className="group flex items-center gap-2 rounded-md px-1 py-1 hover:bg-slate-800/50"
                   >
+                    <Link2 className="h-3.5 w-3.5 shrink-0 text-slate-500" />
                     <span className="text-xs text-slate-500">{linkLabel(link)}</span>
-                    <span className="text-sm font-mono text-slate-300">{link.key}</span>
+                    <span className="font-mono text-sm text-slate-300">{link.key}</span>
                     <button
                       onClick={() => handleRemoveLink(link)}
-                      className="ml-auto opacity-0 group-hover:opacity-100 text-slate-600 hover:text-red-400 transition-all"
+                      className={`ml-auto opacity-0 group-hover:opacity-100 ${REMOVE_BUTTON}`}
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ))}
-                {links.length === 0 && <div className="px-2 text-sm text-slate-600">{t("ticket.noLinks")}</div>}
+                {links.length === 0 && <div className="px-1 text-xs text-slate-600">{t("ticket.noLinks")}</div>}
               </div>
-              <form onSubmit={handleAddLink} className="mt-2 flex gap-2">
+              <form onSubmit={handleAddLink} className="mt-2 flex gap-1.5">
                 <select
                   value={newLinkType}
                   onChange={(e) => setNewLinkType(e.target.value)}
-                  className="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1.5 text-sm text-white focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className={`${PILL} w-28 shrink-0`}
                 >
                   <option value="relates_to">{t("ticket.linkRelates")}</option>
                   <option value="duplicates">{t("ticket.linkDuplicates")}</option>
@@ -734,73 +907,15 @@ export default function TicketPanel({
                   value={newLinkTarget}
                   onChange={(e) => setNewLinkTarget(e.target.value)}
                   placeholder={t("ticket.linkPlaceholder")}
-                  className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                  className={FIELD}
                 />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition-colors"
-                >
+                <button type="submit" className={ADD_BUTTON}>
                   {t("common.add")}
                 </button>
               </form>
               {linkError && <p className="mt-1 text-xs text-red-400">{linkError}</p>}
             </div>
-
-            <div className={SECTION}>
-              <SectionHeader
-                title={t("ticket.section.subtasks")}
-                count={subtasks.length > 0 ? `${subtasksDone}/${subtasks.length}` : undefined}
-              />
-              <div className="space-y-1">
-                {subtasks.map((sub) => (
-                  <div
-                    key={sub.id}
-                    className="flex items-center gap-2.5 group px-2 py-1.5 rounded-md hover:bg-slate-800/50"
-                  >
-                    <button
-                      onClick={() => handleToggleSubtask(sub.id)}
-                      className="shrink-0"
-                    >
-                      {sub.completed ? (
-                        <CheckCircle2 className="w-4 h-4 text-green-500" />
-                      ) : (
-                        <Circle className="w-4 h-4 text-slate-600" />
-                      )}
-                    </button>
-                    <span
-                      className={`flex-1 text-sm ${
-                        sub.completed
-                          ? "text-slate-600 line-through"
-                          : "text-slate-300"
-                      }`}
-                    >
-                      {sub.title}
-                    </span>
-                    <button
-                      onClick={() => handleDeleteSubtask(sub.id)}
-                      className="opacity-0 group-hover:opacity-100 text-slate-600 hover:text-red-400 transition-all"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <form onSubmit={handleAddSubtask} className="mt-2 flex gap-2">
-                <input
-                  value={newSubtask}
-                  onChange={(e) => setNewSubtask(e.target.value)}
-                  placeholder={t("ticket.addSubtaskPlaceholder")}
-                  className="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm text-white placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-blue-500"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg border border-slate-700 transition-colors"
-                >
-                  {t("common.add")}
-                </button>
-              </form>
-            </div>
-          </div>
+          </aside>
         </div>
       </div>
     </div>

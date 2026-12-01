@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tcarac/taskboard/internal/media"
 	"github.com/tcarac/taskboard/internal/models"
 )
 
@@ -382,6 +383,9 @@ func (s *Store) RemoveDependency(ticketID, blockerID string) error {
 
 // AppendToTicket дописывает text к описанию одним SQL-запросом, без чтения и записи в приложении.
 func (s *Store) AppendToTicket(ticketID, text string) error {
+	if dir, err := s.MediaDir(); err == nil {
+		text = media.RelinkCompressed(dir, text)
+	}
 	res, err := s.db.Exec(
 		`UPDATE tickets SET
 			description = CASE WHEN COALESCE(description, '') = '' THEN ? ELSE description || ? END,

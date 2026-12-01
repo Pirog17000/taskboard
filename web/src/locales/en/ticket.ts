@@ -21,6 +21,12 @@ const en: Record<keyof typeof ru, string> = {
   "ticket.descPreview": "Preview",
   "ticket.descPlaceholder": "Describe the task (Markdown is supported)…",
   "ticket.descEmpty": "Add a description…",
+  "ticket.imageButton": "Insert image",
+  "ticket.imageHint": "Pasting an image from the clipboard, dropping a file here or this button uploads it and inserts a link",
+  "ticket.imageUploading": "Uploading image…",
+  "ticket.imageError": "Could not upload the image: {error}",
+  "ticket.imageOpen": "Open the image full size",
+  "ticket.imageMissing": "Image deleted",
 
   "ticket.unanswered": "unanswered: {count}",
   "ticket.answerPlaceholder": "Your answer…",
@@ -64,6 +70,8 @@ const en: Record<keyof typeof ru, string> = {
   "ticket.create.tags": "Tags",
   "ticket.create.tagsPlaceholder": "e.g. first wave of work, stage 4 per plan 123",
   "ticket.create.submit": "Create ticket",
+  "ticket.addSubtaskRow": "+ Add subtask",
+  "ticket.create.subtasks": "Subtasks",
 };
 
 export default en;

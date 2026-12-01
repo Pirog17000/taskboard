@@ -21,6 +21,12 @@ const zh: Record<keyof typeof ru, string> = {
   "ticket.descPreview": "预览",
   "ticket.descPlaceholder": "描述任务（支持 Markdown）…",
   "ticket.descEmpty": "添加描述…",
+  "ticket.imageButton": "Insert image",
+  "ticket.imageHint": "Pasting an image from the clipboard, dropping a file here or this button uploads it and inserts a link",
+  "ticket.imageUploading": "Uploading image…",
+  "ticket.imageError": "Could not upload the image: {error}",
+  "ticket.imageOpen": "Open the image full size",
+  "ticket.imageMissing": "图片已删除",
 
   "ticket.unanswered": "未回答：{count}",
   "ticket.answerPlaceholder": "你的回答…",
@@ -64,6 +70,8 @@ const zh: Record<keyof typeof ru, string> = {
   "ticket.create.tags": "标签",
   "ticket.create.tagsPlaceholder": "例如：第一波工作, 计划中的第 4 阶段 123",
   "ticket.create.submit": "创建工单",
+  "ticket.addSubtaskRow": "+ 添加子任务",
+  "ticket.create.subtasks": "子任务",
 };
 
 export default zh;

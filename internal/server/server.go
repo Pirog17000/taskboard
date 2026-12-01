@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 	"github.com/tcarac/taskboard/internal/db"
+	"github.com/tcarac/taskboard/internal/media"
 	"github.com/tcarac/taskboard/internal/models"
 	"github.com/tcarac/taskboard/internal/version"
 )
@@ -83,6 +86,7 @@ func (s *Server) setupRoutes(webFS fs.FS) {
 			r.Post("/{id}/archive", s.archiveTicket)
 			r.Post("/{id}/unarchive", s.unarchiveTicket)
 			r.Delete("/{id}", s.deleteTicket)
+			r.Post("/{id}/images", s.uploadImage)
 			r.Post("/{id}/subtasks", s.addSubtask)
 			r.Post("/{id}/questions", s.addQuestion)
 			r.Get("/{id}/fields", s.getTicketFields)
@@ -119,6 +123,8 @@ func (s *Server) setupRoutes(webFS fs.FS) {
 			writeJSON(w, http.StatusOK, map[string]string{"version": version.Version, "repo": version.RepoURL})
 		})
 	})
+
+	r.Get("/media/{file}", s.serveMedia)
 
 	if webFS != nil {
 		fileServer := http.FileServer(http.FS(webFS))
@@ -757,4 +763,59 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, board)
+}
+
+// uploadImage stores a pasted or picked image of a ticket in the media folder and returns its address and Markdown link.
+func (s *Server) uploadImage(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.resolveTicket(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, media.MaxSize+(1<<20))
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "multipart field \"file\" is required (max 20 MB)")
+		return
+	}
+	defer file.Close()
+	dir, err := s.store.MediaDir()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	name, err := media.Save(dir, id, file)
+	switch {
+	case errors.Is(err, media.ErrBadImage):
+		writeError(w, http.StatusUnsupportedMediaType, err.Error())
+		return
+	case errors.Is(err, media.ErrTooLarge):
+		writeError(w, http.StatusRequestEntityTooLarge, err.Error())
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"url": media.URLPrefix + name, "markdown": media.Markdown(name, "")})
+}
+
+// serveMedia serves one stored image by its plain file name.
+func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request) {
+	name := chi.URLParam(r, "file")
+	if !media.ValidName(name) {
+		writeError(w, http.StatusBadRequest, "invalid file name")
+		return
+	}
+	dir, err := s.store.MediaDir()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	full := filepath.Join(dir, name)
+	if st, err := os.Stat(full); err != nil || st.IsDir() {
+		writeError(w, http.StatusNotFound, "image not found (the media folder may have been cleaned)")
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	http.ServeFile(w, r, full)
 }

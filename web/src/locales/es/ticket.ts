@@ -21,6 +21,12 @@ const es: Record<keyof typeof ru, string> = {
   "ticket.descPreview": "Vista previa",
   "ticket.descPlaceholder": "Describe la tarea (se puede usar Markdown)…",
   "ticket.descEmpty": "Añade una descripción…",
+  "ticket.imageButton": "Insertar imagen",
+  "ticket.imageHint": "Pegar una imagen del portapapeles, soltar un archivo aquí o este botón la sube e inserta un enlace",
+  "ticket.imageUploading": "Subiendo imagen…",
+  "ticket.imageError": "No se pudo subir la imagen: {error}",
+  "ticket.imageOpen": "Abrir la imagen a tamaño completo",
+  "ticket.imageMissing": "Imagen eliminada",
 
   "ticket.unanswered": "sin respuesta: {count}",
   "ticket.answerPlaceholder": "Tu respuesta…",
@@ -64,6 +70,8 @@ const es: Record<keyof typeof ru, string> = {
   "ticket.create.tags": "Etiquetas",
   "ticket.create.tagsPlaceholder": "por ejemplo: primera ola de trabajo, etapa 4 según el plan 123",
   "ticket.create.submit": "Crear ticket",
+  "ticket.addSubtaskRow": "+ Añadir subtarea",
+  "ticket.create.subtasks": "Subtareas",
 };
 
 export default es;

@@ -10,7 +10,7 @@ import {
   Ticket as TicketIcon,
   Tag as TagIcon,
 } from "lucide-react";
-import { api, type Ticket, type TicketInput, type Project, type Team } from "../api/client";
+import { api, createTicketWithSubtasks, type Ticket, type TicketInput, type Project, type Team } from "../api/client";
 import TicketPanel from "../components/TicketPanel";
 import CreateTicketModal from "../components/CreateTicketModal";
 import { STATUSES, statusLabel, priorityLabel, STATUS_STYLES } from "../lib/statuses";
@@ -99,8 +99,8 @@ export default function Tickets({ archived = false }: { archived?: boolean }) {
   const groups = groupByTag(filtered);
   const tagOptions = allTags(tickets);
 
-  const handleCreate = async (data: TicketInput) => {
-    await api.tickets.create(data);
+  const handleCreate = async (data: TicketInput, subtasks: string[]) => {
+    await createTicketWithSubtasks(data, subtasks);
     setShowCreate(false);
     load();
   };

@@ -5,10 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/oklog/ulid/v2"
+	"github.com/tcarac/taskboard/internal/media"
 	"github.com/tcarac/taskboard/internal/models"
 )
 
@@ -424,6 +428,11 @@ func (s *Store) UpdateTicket(id string, req models.UpdateTicketRequest) (*models
 			t.DueDate = &parsed
 		}
 	}
+	if req.Description != nil {
+		if dir, err := s.MediaDir(); err == nil {
+			t.Description = media.RelinkCompressed(dir, t.Description)
+		}
+	}
 	t.UpdatedAt = time.Now()
 
 	_, err = s.db.Exec(
@@ -452,6 +461,9 @@ func (s *Store) UpdateTicket(id string, req models.UpdateTicketRequest) (*models
 		}
 	}
 
+	if t.Status == "done" {
+		s.compressImages(id)
+	}
 	return s.GetTicket(id)
 }
 
@@ -479,12 +491,71 @@ func (s *Store) MoveTicket(id string, req models.MoveTicketRequest) (*models.Tic
 	if err != nil {
 		return nil, err
 	}
+	if req.Status == "done" {
+		s.compressImages(id)
+	}
 	return s.GetTicket(id)
 }
 
+// MediaDir returns the image folder next to the open database file, creating it on first use.
+func (s *Store) MediaDir() (string, error) {
+	var file string
+	if err := s.db.QueryRow("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file); err != nil {
+		return "", err
+	}
+	if file == "" {
+		return "", fmt.Errorf("database has no file, no media folder")
+	}
+	return media.Dir(file)
+}
+
+// compressImages shrinks the still images of a ticket that just became done and rewrites their links in the
+// description. A compressed file gets the media.DoneMark name suffix, so it is never compressed twice. Absent
+// files are skipped; a failure on one image is logged and never fails the status change.
+func (s *Store) compressImages(id string) {
+	var desc string
+	if err := s.db.QueryRow("SELECT COALESCE(description, '') FROM tickets WHERE id = ?", id).Scan(&desc); err != nil {
+		return
+	}
+	names := media.Links(desc)
+	if len(names) == 0 {
+		return
+	}
+	dir, err := s.MediaDir()
+	if err != nil {
+		return
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, id+"-") {
+			continue
+		}
+		newName, err := media.Compress(dir, name)
+		if err != nil {
+			log.Printf("taskboard: compressing %s: %v", name, err)
+			continue
+		}
+		if newName == "" {
+			continue
+		}
+		if _, err := s.db.Exec("UPDATE tickets SET description = replace(description, ?, ?) WHERE id = ?",
+			media.URLPrefix+name, media.URLPrefix+newName, id); err != nil {
+			os.Remove(filepath.Join(dir, newName))
+			log.Printf("taskboard: relinking %s: %v", name, err)
+			continue
+		}
+		os.Remove(filepath.Join(dir, name))
+	}
+}
+
+// DeleteTicket removes the ticket and its images from the media folder.
 func (s *Store) DeleteTicket(id string) error {
-	_, err := s.db.Exec("DELETE FROM tickets WHERE id = ?", id)
-	return err
+	if _, err := s.db.Exec("DELETE FROM tickets WHERE id = ?", id); err != nil {
+		return err
+	}
+	if dir, err := s.MediaDir(); err == nil {
+		media.RemoveForTicket(dir, id)
+	}
+	return nil
 }
 
 // SetTicketsArchived archives (archived=true) or restores the tickets in one UPDATE; live cards and tickets already in that state are skipped. It returns the number changed.
@@ -712,6 +783,39 @@ func (s *Store) ToggleSubtask(id string) (*models.Subtask, error) {
 	_, err := s.db.Exec("UPDATE subtasks SET completed = NOT completed WHERE id = ?", id)
 	if err != nil {
 		return nil, err
+	}
+	var st models.Subtask
+	err = s.db.QueryRow("SELECT id, ticket_id, title, completed, position FROM subtasks WHERE id = ?", id).
+		Scan(&st.ID, &st.TicketID, &st.Title, &st.Completed, &st.Position)
+	return &st, err
+}
+
+// ListSubtasks returns the subtasks of a ticket in their order.
+func (s *Store) ListSubtasks(ticketID string) ([]models.Subtask, error) {
+	rows, err := s.db.Query("SELECT id, ticket_id, title, completed, position FROM subtasks WHERE ticket_id = ? ORDER BY position", ticketID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []models.Subtask{}
+	for rows.Next() {
+		var st models.Subtask
+		if err := rows.Scan(&st.ID, &st.TicketID, &st.Title, &st.Completed, &st.Position); err != nil {
+			return nil, err
+		}
+		list = append(list, st)
+	}
+	return list, rows.Err()
+}
+
+// SetSubtaskCompleted sets the completion flag explicitly (unlike ToggleSubtask, repeating the call is safe).
+func (s *Store) SetSubtaskCompleted(id string, completed bool) (*models.Subtask, error) {
+	res, err := s.db.Exec("UPDATE subtasks SET completed = ? WHERE id = ?", completed, id)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil, fmt.Errorf("subtask %q not found", id)
 	}
 	var st models.Subtask
 	err = s.db.QueryRow("SELECT id, ticket_id, title, completed, position FROM subtasks WHERE id = ?", id).

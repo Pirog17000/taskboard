@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tcarac/taskboard/internal/db"
+	"github.com/tcarac/taskboard/internal/media"
 	"github.com/tcarac/taskboard/internal/models"
 	"github.com/tcarac/taskboard/internal/version"
 )
@@ -201,6 +203,19 @@ func (s *MCPServer) resolve(r ticketRef) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("ticket id or key is required")
+}
+
+// addImages fills t.Images from the /media/<file> links of the description, with the absolute file path of each.
+func (s *MCPServer) addImages(t *models.Ticket) {
+	dir, err := s.store.MediaDir()
+	if err != nil {
+		return
+	}
+	for _, name := range media.Links(t.Description) {
+		path := filepath.Join(dir, name)
+		_, statErr := os.Stat(path)
+		t.Images = append(t.Images, models.ImageRef{URL: media.URLPrefix + name, Path: path, Missing: statErr != nil})
+	}
 }
 
 // ticketAck — короткий ответ инструментов записи: ключ, заголовок, статус, имена тегов, поля, блокеры, связи и счётчики подзадач.
@@ -404,7 +419,11 @@ func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
 		if a.Compact {
 			return s.store.GetTicketCompact(id)
 		}
-		return s.store.GetTicket(id)
+		t, err := s.store.GetTicket(id)
+		if err == nil && t != nil {
+			s.addImages(t)
+		}
+		return t, err
 
 	case "get_tickets":
 		var a struct {
@@ -419,7 +438,11 @@ func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		return s.store.GetTicketsByIDs(ids, a.Compact)
+		ts, err := s.store.GetTicketsByIDs(ids, a.Compact)
+		for i := range ts {
+			s.addImages(&ts[i])
+		}
+		return ts, err
 
 	case "create_ticket":
 		var a models.CreateTicketRequest
@@ -505,6 +528,33 @@ func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
 		}
 		n, keys, err := s.changeArchive(a.Keys, models.TicketFilter{ProjectID: a.ProjectID, Label: a.Label, Archived: "only"}, false)
 		return map[string]any{"unarchived": n, "keys": keys}, err
+
+	case "attach_image":
+		var a struct {
+			ticketRef
+			Path string `json:"path"`
+			Alt  string `json:"alt"`
+		}
+		json.Unmarshal(args, &a)
+		if !filepath.IsAbs(a.Path) {
+			return nil, fmt.Errorf("path must be an absolute path of a local image file")
+		}
+		id, err := s.resolve(a.ticketRef)
+		if err != nil {
+			return nil, err
+		}
+		dir, err := s.store.MediaDir()
+		if err != nil {
+			return nil, err
+		}
+		name, err := media.SaveFile(dir, id, a.Path)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.store.AppendToTicket(id, media.Markdown(name, a.Alt)); err != nil {
+			return nil, err
+		}
+		return s.ack(id)
 
 	case "append_to_ticket":
 		var a struct {
@@ -695,6 +745,26 @@ func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
 		}
 		json.Unmarshal(args, &a)
 		return s.store.ToggleSubtask(a.ID)
+
+	case "list_subtasks":
+		var a ticketRef
+		json.Unmarshal(args, &a)
+		id, err := s.resolve(a)
+		if err != nil {
+			return nil, err
+		}
+		return s.store.ListSubtasks(id)
+
+	case "set_subtask_completed":
+		var a struct {
+			ID        string `json:"id"`
+			Completed *bool  `json:"completed"`
+		}
+		json.Unmarshal(args, &a)
+		if a.ID == "" || a.Completed == nil {
+			return nil, fmt.Errorf("id and completed (true or false) are required")
+		}
+		return s.store.SetSubtaskCompleted(a.ID, *a.Completed)
 
 	case "add_question":
 		var a struct {
@@ -903,7 +973,7 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		// --- Labels (tags for grouping tickets into sections, e.g. "wave 1") ---
 		{
 			Name:        "list_labels",
-			Description: "List all tags (labels). Tags group tickets into sections such as waves or plan stages. Archived tickets are hidden unless archived=include or archived=only (a tag whose tickets are all archived is hidden too).",
+			Description: "List all tags (labels). A tag names the system or area of the project a ticket belongs to (e.g. W07:Weapons); tickets are grouped and filtered by it. Archived tickets are hidden unless archived=include or archived=only (a tag whose tickets are all archived is hidden too).",
 			InputSchema: jsonSchema{Type: "object", Properties: map[string]schemaProp{"archived": archivedProp}},
 		},
 		{
@@ -912,7 +982,7 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
-					"name":  {Type: "string", Description: "Tag name, e.g. \"первая волна работ\""},
+					"name":  {Type: "string", Description: "Tag name: the system or area the tickets belong to, e.g. \"W07:Weapons\""},
 					"color": {Type: "string", Description: "Hex color, e.g. #3B82F6 (optional)"},
 				},
 				Required: []string{"name"},
@@ -1013,7 +1083,7 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		},
 		{
 			Name:        "get_ticket",
-			Description: "Get detailed ticket information including subtasks, questions with answers, labels, custom fields, dependencies and links.Accepts the ticket ID or its key (e.g. UE-71). Archived tickets are returned too (field archivedAt).",
+			Description: "Get detailed ticket information including subtasks, questions with answers, labels, custom fields, dependencies and links.Accepts the ticket ID or its key (e.g. UE-71). Archived tickets are returned too (field archivedAt). Images linked from the description are listed in the field images (url and absolute file path to open; missing=true when the file was removed from the media folder; not in compact mode).",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: ticketProps(map[string]schemaProp{
@@ -1023,7 +1093,7 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		},
 		{
 			Name:        "get_tickets",
-			Description: "Get several tickets at once by key (e.g. UE-71) or ID, returned in the given order. Fails if any of them does not exist. Archived tickets are returned too (field archivedAt).",
+			Description: "Get several tickets at once by key (e.g. UE-71) or ID, returned in the given order. Fails if any of them does not exist. Archived tickets are returned too (field archivedAt). Images linked from the description are listed in the field images (url and absolute file path to open; missing=true when the file was removed from the media folder; not in compact mode).",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
@@ -1038,15 +1108,17 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 			Description: "Create a ticket (task) within a project. Tickets are concrete, actionable units of work. " +
 				"Do NOT create 'epic' or 'umbrella' tickets — use create_project for that level of grouping. " +
 				"Use create_subtask or batch_create_subtasks to break tickets into steps. " +
-				"Hierarchy: Project → Ticket → Subtask. " + ackNote,
+				"Hierarchy: Project → Ticket → Subtask. " +
+				"Create a ticket only when the user asked for it or agreed to your proposal. " +
+				"A ticket is a short brief, not a history: a plain title, the task under a top-level '# Задача' heading (ticket_sections reads it), then only what helps to start. " + ackNote,
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
 					"projectId":   {Type: "string", Description: "Project ID or project prefix (e.g. UE)"},
-					"title":       {Type: "string", Description: "Ticket title"},
-					"description": {Type: "string", Description: "Rich text description"},
+					"title":       {Type: "string", Description: "Ticket title: one plain phrase a person outside the project understands; no code names, ticket numbers or bracket marks"},
+					"description": {Type: "string", Description: "Short brief in Markdown (about one screen): the task under a top-level '# Задача' heading, then optional sections with starting points, documents and the outline of a new thing"},
 					"status":      {Type: "string", Description: "Initial status", Enum: models.TicketStatuses},
-					"priority":    {Type: "string", Description: "Priority level", Enum: []string{"urgent", "high", "medium", "low"}},
+					"priority":    {Type: "string", Description: "Priority: a bug is urgent when the product cannot be used and high when a function is broken; a feature is medium; polish and wishes are low", Enum: []string{"urgent", "high", "medium", "low"}},
 					"teamId":      {Type: "string", Description: "Team ID"},
 					"dueDate":     {Type: "string", Description: "Due date (YYYY-MM-DD)"},
 					"labels":      {Type: "array", Description: "Tag names (created automatically if new). Replaces existing tags on update.", Items: &jsonSchema{Type: "string"}},
@@ -1131,8 +1203,21 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 			},
 		},
 		{
+			Name: "attach_image",
+			Description: "Attach a local image file (png, jpeg, gif or webp, up to 20 MB) to a ticket: the file is copied into the taskboard media folder (still images are stored as WebP) and a Markdown image link is appended to the description. " +
+				"get_ticket lists the images of a ticket in the field images, each with the absolute file path to open. " + ackNote,
+			InputSchema: jsonSchema{
+				Type: "object",
+				Properties: ticketProps(map[string]schemaProp{
+					"path": {Type: "string", Description: "Absolute path of the local image file"},
+					"alt":  {Type: "string", Description: "Optional alt text of the image (default: image)"},
+				}),
+				Required: []string{"path"},
+			},
+		},
+		{
 			Name: "set_ticket_fields",
-			Description: "Set custom key/value fields on a ticket (e.g. class, stage). Field names are case-insensitive (stored lowercase). " +
+			Description: "Set custom key/value fields on a ticket; use them only when the rules of the project name a field. Field names are case-insensitive (stored lowercase). " +
 				"An empty value deletes the field. Other fields are left untouched. " + ackNote,
 			InputSchema: jsonSchema{
 				Type: "object",
@@ -1246,8 +1331,28 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 			},
 		},
 		{
+			Name:        "list_subtasks",
+			Description: "List the subtasks (checklist items) of a ticket in their order: id, title, completed. Use the ids with set_subtask_completed or delete_subtask.",
+			InputSchema: jsonSchema{
+				Type:       "object",
+				Properties: ticketProps(map[string]schemaProp{}),
+			},
+		},
+		{
+			Name:        "set_subtask_completed",
+			Description: "Mark a subtask as done (completed=true) or remove the mark (completed=false). Safe to repeat, unlike toggle_subtask.",
+			InputSchema: jsonSchema{
+				Type: "object",
+				Properties: map[string]schemaProp{
+					"id":        {Type: "string", Description: "Subtask ID (from list_subtasks or get_ticket)"},
+					"completed": {Type: "boolean", Description: "true = checked, false = unchecked"},
+				},
+				Required: []string{"id", "completed"},
+			},
+		},
+		{
 			Name:        "toggle_subtask",
-			Description: "Toggle subtask completion status",
+			Description: "Toggle subtask completion status. Prefer set_subtask_completed when the desired state is known.",
 			InputSchema: jsonSchema{
 				Type:       "object",
 				Properties: map[string]schemaProp{"id": {Type: "string", Description: "Subtask ID"}},

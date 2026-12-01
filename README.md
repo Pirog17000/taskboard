@@ -136,7 +136,7 @@ Ticket statuses, in column order: `triage` (shown as "Needs decision": needs a d
 
 Links connect two tickets with a type. `relates_to` is symmetric and stored once per pair. `duplicates` is directed: marking ticket A as a duplicate of B is `add_link(A, B, duplicates)`; A then shows "duplicate of B" (badge on the card and in the ticket panel) and B shows "duplicated by A". Each link exists once per (from, to, type); deleting a ticket removes its links. The existing `blockedBy` dependencies are separate and unchanged.
 
-#### Available MCP Tools (43)
+#### Available MCP Tools (44)
 
 | Tool                    | Description                                      |
 | ----------------------- | ------------------------------------------------ |
@@ -161,6 +161,7 @@ Links connect two tickets with a type. `relates_to` is symmetric and stored once
 | `move_ticket`           | Move ticket to different status column           |
 | `delete_ticket`         | Delete a ticket                                  |
 | `append_to_ticket`      | Atomically append text to the description (single SQL statement) |
+| `attach_image`          | Copy a local image file into the ticket and link it in the description |
 | `set_ticket_fields`     | Set custom key/value fields (e.g. `class`, `stage`); an empty value deletes the field |
 | `add_dependency`        | Block a ticket by another one (self-dependencies and cycles are rejected) |
 | `remove_dependency`     | Remove a dependency                              |
@@ -231,6 +232,14 @@ All data is stored in a SQLite database at:
 - **Windows**: `%AppData%\taskboard\taskboard.db`
 
 Migrations run automatically on first start.
+
+### Images
+
+Ticket descriptions can contain images. Files are stored in a `media` folder next to the database file (for the default database: `%AppData%	askboard\media`, for `--db X`: `media` beside `X`); the database keeps only the relative link `![image](/media/<file>)` inside the description. Allowed: png, jpeg, gif, webp, up to 20 MB (checked by content). Deleting a ticket removes its images; archiving keeps them.
+
+Three ways to insert an image in the web UI (description editor): paste from the clipboard (Ctrl+V), drop an image file onto the text, or press **Insert image** and pick a file. After saving, the picture is shown in the ticket; a click opens it full size in a new tab.
+
+For AI agents: `get_ticket` / `get_tickets` return an `images` field (`url` and absolute file `path` of every `/media/...` link in the description), and the `attach_image` tool copies a local image file into the ticket (`id` or `key`, absolute `path`, optional `alt`).
 
 ### Custom Database Path
 

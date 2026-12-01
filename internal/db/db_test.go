@@ -1,12 +1,16 @@
 package db
 
 import (
+	"bytes"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tcarac/taskboard/internal/media"
 	"github.com/tcarac/taskboard/internal/models"
 )
 
@@ -313,5 +317,102 @@ func TestAppendToTicket(t *testing.T) {
 	}
 	if err := s.AppendToTicket("missing", "x"); !errors.Is(err, ErrTicketNotFound) {
 		t.Fatalf("want not found, got %v", err)
+	}
+}
+
+func TestMissingMediaIsHarmless(t *testing.T) {
+	s, _ := newTestStore(t)
+	p, _ := s.CreateProject(models.CreateProjectRequest{Name: "Port", Prefix: "UE"})
+	tk, err := s.CreateTicket(models.CreateTicketRequest{ProjectID: p.ID, Title: "T", Description: "![x](/media/" + "gone-ab12.webp)"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the media folder does not exist at all
+	if _, err := s.GetTicket(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MoveTicket(tk.ID, models.MoveTicketRequest{Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetTicket(tk.ID)
+	if !strings.Contains(got.Description, "/media/gone-ab12.webp") {
+		t.Fatalf("link must stay: %q", got.Description)
+	}
+	status := "done"
+	if _, err := s.UpdateTicket(tk.ID, models.UpdateTicketRequest{Status: &status}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteTicket(tk.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDoneCompressesImagesOnce(t *testing.T) {
+	s, _ := newTestStore(t)
+	p, _ := s.CreateProject(models.CreateProjectRequest{Name: "Port", Prefix: "UE"})
+	tk, _ := s.CreateTicket(models.CreateTicketRequest{ProjectID: p.ID, Title: "T"})
+	dir, _ := s.MediaDir()
+	img := image.NewRGBA(image.Rect(0, 0, 1600, 900))
+	for i := range img.Pix {
+		img.Pix[i] = uint8(i*31 + i/7)
+	}
+	var buf bytes.Buffer
+	png.Encode(&buf, img)
+	name, err := media.Save(dir, tk.ID, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AppendToTicket(tk.ID, media.Markdown(name, "")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MoveTicket(tk.ID, models.MoveTicketRequest{Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetTicket(tk.ID)
+	links := media.Links(got.Description)
+	if len(links) != 1 || !media.IsCompressed(links[0]) {
+		t.Fatalf("description must link the compressed file: %q", got.Description)
+	}
+	if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		t.Fatal("the old file must be removed")
+	}
+	before, _ := os.ReadFile(filepath.Join(dir, links[0]))
+	s.MoveTicket(tk.ID, models.MoveTicketRequest{Status: "todo"})
+	s.MoveTicket(tk.ID, models.MoveTicketRequest{Status: "done"})
+	after, _ := os.ReadFile(filepath.Join(dir, links[0]))
+	if !bytes.Equal(before, after) {
+		t.Fatal("a second done must not touch the file")
+	}
+}
+
+func TestStaleDescriptionGetsCompressedLink(t *testing.T) {
+	s, _ := newTestStore(t)
+	p, _ := s.CreateProject(models.CreateProjectRequest{Name: "Port", Prefix: "UE"})
+	tk, _ := s.CreateTicket(models.CreateTicketRequest{ProjectID: p.ID, Title: "T"})
+	dir, _ := s.MediaDir()
+	var buf bytes.Buffer
+	png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 40, 30)))
+	name, err := media.Save(dir, tk.ID, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := "notes " + media.Markdown(name, "")
+	if _, err := s.UpdateTicket(tk.ID, models.UpdateTicketRequest{Description: &old}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.MoveTicket(tk.ID, models.MoveTicketRequest{Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	// a client saves the draft it made before the ticket went done
+	got, err := s.UpdateTicket(tk.ID, models.UpdateTicketRequest{Description: &old})
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := media.Links(got.Description)
+	if len(links) != 1 || !media.IsCompressed(links[0]) {
+		t.Fatalf("saved description must carry the z link: %q", got.Description)
+	}
+	if _, err := os.Stat(filepath.Join(dir, links[0])); err != nil {
+		t.Fatalf("linked file must exist: %v", err)
 	}
 }

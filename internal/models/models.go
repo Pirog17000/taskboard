@@ -80,6 +80,7 @@ type Ticket struct {
 	QuestionsOpen   int               `json:"questionsOpen,omitempty"`
 	QuestionsTotal  int               `json:"questionsTotal,omitempty"`
 	Links           []LinkRef         `json:"links,omitempty"`
+	Images          []ImageRef        `json:"images,omitempty"`
 
 	// Live card fields (Kind == "live"); empty for normal tickets
 	Kind         string     `json:"kind,omitempty"`
@@ -292,4 +293,12 @@ type AddDependencyRequest struct {
 type AddLinkRequest struct {
 	Target string `json:"target"` // ID или ключ второго тикета
 	Type   string `json:"type"`   // relates_to или duplicates
+}
+
+// ImageRef points at an image linked from a ticket description: its web address and absolute file path.
+type ImageRef struct {
+	URL  string `json:"url"`
+	Path string `json:"path"`
+	// Missing is true when the file is gone from the media folder (the folder may be cleaned by hand).
+	Missing bool `json:"missing,omitempty"`
 }

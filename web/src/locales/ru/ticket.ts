@@ -20,6 +20,12 @@ export default {
   "ticket.descPreview": "Просмотр",
   "ticket.descPlaceholder": "Опишите задачу (можно использовать Markdown)…",
   "ticket.descEmpty": "Добавьте описание…",
+  "ticket.imageButton": "Вставить изображение",
+  "ticket.imageHint": "Картинку можно вставить из буфера обмена (Ctrl+V), перетащить файлом в описание или выбрать кнопкой: она загрузится, и в текст попадёт ссылка",
+  "ticket.imageUploading": "Загружается…",
+  "ticket.imageError": "Не удалось загрузить изображение: {error}",
+  "ticket.imageOpen": "Открыть изображение в полном размере",
+  "ticket.imageMissing": "Изображение удалено",
 
   "ticket.unanswered": "без ответа: {count}",
   "ticket.answerPlaceholder": "Ваш ответ…",
@@ -63,4 +69,6 @@ export default {
   "ticket.create.tags": "Теги",
   "ticket.create.tagsPlaceholder": "например: первая волна работ, этап-4 по плану 123",
   "ticket.create.submit": "Создать тикет",
+  "ticket.addSubtaskRow": "+ Добавить подзадачу",
+  "ticket.create.subtasks": "Подзадачи",
 };

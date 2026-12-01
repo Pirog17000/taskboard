@@ -43,7 +43,7 @@ import {
   MoreHorizontal,
   X,
 } from "lucide-react";
-import { api, type Ticket, type TicketInput, type Project, type Team, type BoardColumn } from "../api/client";
+import { api, createTicketWithSubtasks, type Ticket, type TicketInput, type Project, type Team, type BoardColumn } from "../api/client";
 import TicketPanel from "../components/TicketPanel";
 import CreateTicketModal from "../components/CreateTicketModal";
 import { STATUSES, statusLabel, priorityLabel, STATUS_COLORS } from "../lib/statuses";
@@ -1079,8 +1079,8 @@ export default function Board() {
     onTagClick: addTagFilter,
   };
 
-  const handleCreate = async (data: TicketInput) => {
-    await api.tickets.create(data);
+  const handleCreate = async (data: TicketInput, subtasks: string[]) => {
+    await createTicketWithSubtasks(data, subtasks);
     setCreateForStatus(null);
     loadBoard();
   };
