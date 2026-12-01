@@ -3,6 +3,9 @@ export default {
   "ticket.resizeLabel": "Изменить ширину панели",
   "ticket.resizeHint": "Перетащите, чтобы изменить ширину. Двойной клик возвращает исходную ширину",
   "ticket.duplicateOf": "Дубликат {key}",
+  "ticket.archive": "В архив",
+  "ticket.unarchive": "Вернуть из архива",
+  "ticket.archiveHint": "Скрыть тикет с доски и из списков. Вернуть можно в разделе «Архив»",
 
   "ticket.section.description": "Описание",
   "ticket.section.questions": "Вопросы",

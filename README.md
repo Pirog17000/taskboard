@@ -16,8 +16,9 @@ Single binary. SQLite-backed. No Docker, no external database, no runtime depend
 - **Projects** — organize work with customizable projects (icons, colors, prefixes)
 - **Teams** — assign tickets to teams
 - **Tickets** — priority levels, due dates, tags (labels) for grouping into sections such as waves or plan stages, subtasks, dependencies (blocked by), links (relates to, duplicates)
+- **Archive** — hide finished tickets from the board, lists and MCP answers; tags whose tickets are all archived disappear from the filters until you open the archive
 - **CLI** — manage everything from the terminal
-- **MCP Server** — 32 tools for AI-native project management via Model Context Protocol
+- **MCP Server** — 43 tools for AI-native project management via Model Context Protocol
 - **Self-Hosted** — your data stays on your machine in a SQLite database
 - **Single Binary** — download one file for macOS, Linux or Windows, or build from source
 - **Cross-platform** — macOS, Linux, and Windows
@@ -135,7 +136,7 @@ Ticket statuses, in column order: `triage` (shown as "Needs decision": needs a d
 
 Links connect two tickets with a type. `relates_to` is symmetric and stored once per pair. `duplicates` is directed: marking ticket A as a duplicate of B is `add_link(A, B, duplicates)`; A then shows "duplicate of B" (badge on the card and in the ticket panel) and B shows "duplicated by A". Each link exists once per (from, to, type); deleting a ticket removes its links. The existing `blockedBy` dependencies are separate and unchanged.
 
-#### Available MCP Tools (32)
+#### Available MCP Tools (43)
 
 | Tool                    | Description                                      |
 | ----------------------- | ------------------------------------------------ |

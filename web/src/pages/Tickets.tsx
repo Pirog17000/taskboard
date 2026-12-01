@@ -52,7 +52,7 @@ function PriorityBadge({ priority }: { priority: string }) {
   );
 }
 
-export default function Tickets() {
+export default function Tickets({ archived = false }: { archived?: boolean }) {
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
@@ -69,7 +69,7 @@ export default function Tickets() {
   const load = useCallback(async () => {
     try {
       const [tk, p, tm] = await Promise.all([
-        api.tickets.list(),
+        api.tickets.list(archived ? "only" : undefined),
         api.projects.list(),
         api.teams.list(),
       ]);
@@ -82,7 +82,7 @@ export default function Tickets() {
       setTeams([]);
     }
     setLoading(false);
-  }, []);
+  }, [archived]);
 
   useEffect(() => {
     load();
@@ -112,6 +112,12 @@ export default function Tickets() {
 
   const handleDelete = async (id: string) => {
     await api.tickets.delete(id);
+    load();
+  };
+
+  const handleArchive = async (id: string, archive: boolean) => {
+    if (archive) await api.tickets.archive(id);
+    else await api.tickets.unarchive(id);
     load();
   };
 
@@ -172,14 +178,18 @@ export default function Tickets() {
   return (
     <div className="h-full flex flex-col">
       <header className="shrink-0 flex items-center justify-between px-6 h-14 border-b border-slate-800">
-        <h1 className="text-lg font-semibold text-white">{t("pages.tickets.title")}</h1>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors"
-        >
-          <Plus className="w-4 h-4" />
-          {t("pages.tickets.new")}
-        </button>
+        <h1 className="text-lg font-semibold text-white">
+          {archived ? t("pages.archive.title") : t("pages.tickets.title")}
+        </h1>
+        {!archived && (
+          <button
+            onClick={() => setShowCreate(true)}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            {t("pages.tickets.new")}
+          </button>
+        )}
       </header>
 
       <div className="shrink-0 flex items-center gap-3 px-6 py-3 border-b border-slate-800/50">
@@ -253,7 +263,7 @@ export default function Tickets() {
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-64 text-slate-600 space-y-3">
             <TicketIcon className="w-10 h-10 text-slate-700" />
-            <p className="text-sm">{t("pages.tickets.empty")}</p>
+            <p className="text-sm">{archived ? t("pages.archive.empty") : t("pages.tickets.empty")}</p>
           </div>
         ) : (
           groupByTags ? groups.map((g) => (
@@ -289,6 +299,7 @@ export default function Tickets() {
           }}
           onUpdate={handleUpdate}
           onDelete={handleDelete}
+          onArchive={handleArchive}
         />
       )}
     </div>

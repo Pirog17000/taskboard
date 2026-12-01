@@ -15,6 +15,8 @@ export default function App() {
           <Route path="projects" element={<Projects />} />
           <Route path="teams" element={<Teams />} />
           <Route path="tickets" element={<Tickets />} />
+          {/* key: a separate instance, so filters of the active list do not carry over into the archive */}
+          <Route path="archive" element={<Tickets key="archive" archived />} />
           <Route path="settings" element={<Settings />} />
         </Route>
       </Routes>

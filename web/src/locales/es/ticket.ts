@@ -4,6 +4,9 @@ const es: Record<keyof typeof ru, string> = {
   "ticket.resizeLabel": "Cambiar ancho del panel",
   "ticket.resizeHint": "Arrastra para cambiar el ancho. Doble clic restaura el ancho original",
   "ticket.duplicateOf": "Duplicado de {key}",
+  "ticket.archive": "Archivar",
+  "ticket.unarchive": "Sacar del archivo",
+  "ticket.archiveHint": "Ocultar el ticket del tablero y de las listas. Se puede recuperar en la sección «Archivo»",
 
   "ticket.section.description": "Descripción",
   "ticket.section.questions": "Preguntas",

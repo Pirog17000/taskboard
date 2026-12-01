@@ -49,6 +49,9 @@ export default {
   "pages.tickets.loading": "Загрузка тикетов…",
   "pages.tickets.empty": "Тикеты не найдены",
 
+  "pages.archive.title": "Архив",
+  "pages.archive.empty": "В архиве пусто",
+
 
   "pages.tags.none": "Без тега",
 

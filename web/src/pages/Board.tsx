@@ -37,9 +37,11 @@ import {
   Search,
   HelpCircle,
   Activity,
+  Archive,
   SlidersHorizontal,
   ListChecks,
   MoreHorizontal,
+  X,
 } from "lucide-react";
 import { api, type Ticket, type TicketInput, type Project, type Team, type BoardColumn } from "../api/client";
 import TicketPanel from "../components/TicketPanel";
@@ -81,6 +83,22 @@ const HEADER_BUTTON =
 
 // Подписи быстрых фильтров по полям внутри меню фильтров
 const FIELD_ROW_KEYS: Record<string, TKey> = { class: "board.field.class", stage: "board.field.stage" };
+
+// Labels and value keys of the active view filters, the same as in the filters menu (ViewMenu)
+const VIEW_CHIP_KEYS: Record<"questions" | "blocked" | "due" | "subtasks", [TKey, Record<string, TKey>]> = {
+  questions: ["view.questions", { open: "view.questions.open", none: "view.questions.none" }],
+  blocked: ["view.blocked", { blocked: "view.blocked.blocked", free: "view.blocked.free" }],
+  due: ["view.due", { overdue: "view.due.overdue", has: "view.due.has", none: "view.due.none" }],
+  subtasks: ["view.subtasks", { open: "view.subtasks.open", none: "view.subtasks.none" }],
+};
+
+// Chip text of a view filter as "label: value"
+function viewChipText(key: keyof ViewFilters, value: string, teams: Team[]): string {
+  if (key === "priority") return `${t("view.priority")}: ${priorityLabel(value)}`;
+  if (key === "team") return `${t("view.team")}: ${teams.find((tm) => tm.id === value)?.name ?? value}`;
+  const [labelKey, values] = VIEW_CHIP_KEYS[key];
+  return `${t(labelKey)}: ${t(values[value])}`;
+}
 
 interface MoreMenuItem {
   icon: typeof Plus;
@@ -365,6 +383,87 @@ function LiveCard({ ticket }: { ticket: Ticket }) {
   );
 }
 
+// Действия карточки доски. Без них карточка только показывает данные (например, её копия при перетаскивании).
+export interface CardActions {
+  onArchive: (ticket: Ticket) => void;
+  onDone: (ticket: Ticket) => void;
+  onPriorityChange: (ticket: Ticket, priority: string) => void;
+  onTagClick: (tag: string) => void;
+}
+
+// Элементы управления внутри карточки не должны открывать тикет и не должны начинать перетаскивание
+const stopCard = (e: { stopPropagation: () => void }) => e.stopPropagation();
+
+const PRIORITY_ORDER = ["urgent", "high", "medium", "low"];
+
+// Важность как выпадающий список: меняется прямо на карточке, без открытия тикета
+function PrioritySelect({ ticket, onChange }: { ticket: Ticket; onChange: (priority: string) => void }) {
+  const config = PRIORITY_CONFIG[ticket.priority];
+  const color = config?.color ?? "text-slate-500";
+  const Icon = config?.icon;
+  return (
+    <span className={`inline-flex items-center gap-1 text-xs ${color}`} onClick={stopCard} onPointerDown={stopCard}>
+      {Icon && <Icon className="w-3 h-3" />}
+      <select
+        value={ticket.priority}
+        title={t("board.card.priorityHint")}
+        aria-label={t("board.card.priorityHint")}
+        onChange={(e) => onChange(e.target.value)}
+        className={`cursor-pointer rounded bg-transparent px-0.5 text-xs ${color} hover:bg-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500`}
+      >
+        {!config && (
+          <option value={ticket.priority} className="bg-slate-900">
+            —
+          </option>
+        )}
+        {PRIORITY_ORDER.map((p) => (
+          <option key={p} value={p} className="bg-slate-900 text-slate-200">
+            {priorityLabel(p)}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+// Кнопки «В архив» и «Готово» над карточкой по центру: видны при наведении на карточку
+function QuickActions({ ticket, actions }: { ticket: Ticket; actions: CardActions }) {
+  const button =
+    "pointer-events-auto inline-flex items-center gap-1 rounded-md border border-slate-600 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-200 shadow-lg shadow-black/40 hover:border-slate-400 hover:bg-slate-700 transition-colors focus:outline-none focus:ring-1 focus:ring-blue-500";
+  return (
+    <div className="pointer-events-none absolute inset-x-0 -top-3 z-10 flex justify-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+      <button
+        type="button"
+        title={t("board.card.archiveHint")}
+        onPointerDown={stopCard}
+        onClick={(e) => {
+          stopCard(e);
+          actions.onArchive(ticket);
+        }}
+        className={button}
+      >
+        <Archive className="w-3 h-3" />
+        {t("board.card.archive")}
+      </button>
+      {ticket.status !== "done" && (
+        <button
+          type="button"
+          title={t("board.card.doneHint")}
+          onPointerDown={stopCard}
+          onClick={(e) => {
+            stopCard(e);
+            actions.onDone(ticket);
+          }}
+          className={button}
+        >
+          <CheckCircle2 className="w-3 h-3" />
+          {t("board.card.done")}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function TicketCard({
   ticket,
   projects,
@@ -372,6 +471,7 @@ function TicketCard({
   display,
   isDragging,
   onClick,
+  actions,
 }: {
   ticket: Ticket;
   projects: Project[];
@@ -379,6 +479,7 @@ function TicketCard({
   display: CardDisplay;
   isDragging?: boolean;
   onClick?: () => void;
+  actions?: CardActions;
 }) {
   const project = projects.find((p) => p.id === ticket.projectId);
   const team = teams.find((t) => t.id === ticket.teamId);
@@ -388,30 +489,46 @@ function TicketCard({
   return (
     <div
       onClick={onClick}
-      className={`rounded-lg border border-slate-700/50 bg-slate-900 p-2.5 space-y-1.5 transition-colors hover:border-slate-600 cursor-pointer ${
+      className={`group relative rounded-lg border border-slate-700/50 bg-slate-900 p-2.5 space-y-1.5 transition-colors hover:border-slate-600 cursor-pointer ${
         isDragging ? "opacity-90 shadow-xl shadow-blue-500/10 rotate-2" : ""
       }`}
     >
+      {actions && !isDragging && <QuickActions ticket={ticket} actions={actions} />}
       <div className="flex items-start justify-between gap-2">
         <span className="text-[11px] font-mono text-slate-500">
           {ticket.projectPrefix}-{ticket.number}
         </span>
-        <PriorityBadge priority={ticket.priority} />
+        {actions ? (
+          <PrioritySelect ticket={ticket} onChange={(priority) => actions.onPriorityChange(ticket, priority)} />
+        ) : (
+          <PriorityBadge priority={ticket.priority} />
+        )}
       </div>
       <p className="text-sm text-slate-200 leading-snug">{ticket.title}</p>
       {display.showTags && labels.length > 0 && (
         <div className="flex flex-wrap gap-1">
           {labels.map((label) => (
-            <span
+            <button
               key={label.id}
-              className="inline-flex rounded px-1.5 py-0.5 text-[11px]"
+              type="button"
+              title={actions ? t("board.card.tagHint") : undefined}
+              onPointerDown={actions ? stopCard : undefined}
+              onClick={
+                actions
+                  ? (e) => {
+                      stopCard(e);
+                      actions.onTagClick(label.name);
+                    }
+                  : undefined
+              }
+              className={`inline-flex rounded px-1.5 py-0.5 text-[11px] ${actions ? "cursor-pointer hover:brightness-125 transition" : ""}`}
               style={{
                 backgroundColor: (label.color || "#64748b") + "1a",
                 color: label.color || "#64748b",
               }}
             >
               {label.name}
-            </span>
+            </button>
           ))}
         </div>
       )}
@@ -491,12 +608,14 @@ function DraggableTicket({
   teams,
   display,
   onClick,
+  actions,
 }: {
   ticket: Ticket;
   projects: Project[];
   teams: Team[];
   display: CardDisplay;
   onClick: () => void;
+  actions: CardActions;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: ticket.id,
@@ -510,7 +629,14 @@ function DraggableTicket({
       {...attributes}
       className={`cursor-grab active:cursor-grabbing ${isDragging ? "opacity-30" : ""}`}
     >
-      <TicketCard ticket={ticket} projects={projects} teams={teams} display={display} onClick={onClick} />
+      <TicketCard
+        ticket={ticket}
+        projects={projects}
+        teams={teams}
+        display={display}
+        onClick={onClick}
+        actions={actions}
+      />
     </div>
   );
 }
@@ -525,6 +651,7 @@ function Column({
   onToggleCollapsed,
   onTicketClick,
   onAddTicket,
+  actions,
 }: {
   status: string;
   tickets: Ticket[];
@@ -535,6 +662,7 @@ function Column({
   onToggleCollapsed: () => void;
   onTicketClick: (ticket: Ticket) => void;
   onAddTicket: (status: string) => void;
+  actions: CardActions;
 }) {
   // Ticket drop zone: the body when expanded, the strip when collapsed
   const { setNodeRef: setDropRef, isOver } = useDroppable({ id: status, data: { kind: "zone" } });
@@ -644,6 +772,7 @@ function Column({
               teams={teams}
               display={display}
               onClick={() => onTicketClick(ticket)}
+              actions={actions}
             />
           )
         )}
@@ -661,7 +790,8 @@ export default function Board() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [selectedProject, setSelectedProject] = useState<string>(() => readStored(STORAGE_PROJECT));
-  const [selectedTag, setSelectedTag] = useState<string>(() => readStored(STORAGE_TAG));
+  // Выбранные теги-фильтры: тикет должен иметь все они (как и остальные фильтры — сужают выборку)
+  const [selectedTags, setSelectedTags] = useState<string[]>(() => readList(STORAGE_TAG));
   const [search, setSearch] = useState("");
   const [fieldFilters, setFieldFilters] = useState<Record<string, string>>({});
   // Фильтры вида не сохраняются; сортировка и настройки карточки — в localStorage
@@ -729,8 +859,8 @@ export default function Board() {
 
   useEffect(() => {
     writeStored(STORAGE_PROJECT, selectedProject);
-    writeStored(STORAGE_TAG, selectedTag);
-  }, [selectedProject, selectedTag]);
+    writeList(STORAGE_TAG, selectedTags);
+  }, [selectedProject, selectedTags]);
 
   useEffect(() => {
     setLoading(true);
@@ -753,14 +883,17 @@ export default function Board() {
   const allBoardTickets = columns.flatMap((c) => c.tickets);
   const boardTags = allTags(allBoardTickets);
   // Запомненного тега может уже не быть на доске
-  const activeTag = boardTags.includes(selectedTag) ? selectedTag : "";
+  const activeTags = selectedTags.filter((tag) => boardTags.includes(tag));
+  const addTagFilter = (tag: string) => {
+    setSelectedTags((prev) => (prev.includes(tag) ? prev : [...prev, tag]));
+  };
 
   // Живые карточки не фильтруются; остальные проходят фильтры вида, затем сортировку
   const getColumnTickets = (status: string) => {
     const list = (columns.find((c) => c.status === status)?.tickets || []).filter(
       (t) =>
         t.kind === "live" ||
-        ((!activeTag || tagNames(t).includes(activeTag)) &&
+        (activeTags.every((tag) => tagNames(t).includes(tag)) &&
         matchesSearch(t, search) &&
         CARD_FIELDS.every((name) => !fieldFilters[name] || t.fields?.[name] === fieldFilters[name]) &&
         matchesFilters(t, filters))
@@ -773,7 +906,46 @@ export default function Board() {
     .flatMap((c) => getColumnTickets(c.status))
     .filter((t) => t.kind !== "live");
   const totalFilterCount =
-    activeFilterCount(filters) + (activeTag ? 1 : 0) + CARD_FIELDS.filter((name) => fieldFilters[name]).length;
+    activeFilterCount(filters) + activeTags.length + CARD_FIELDS.filter((name) => fieldFilters[name]).length;
+
+  const resetFilters = () => {
+    setFilters(EMPTY_FILTERS);
+    setSelectedTags([]);
+    setFieldFilters({});
+  };
+
+  // Active filters for the second header row: one chip per filter, each with its own reset
+  const filterChips: { key: string; text: string; onRemove: () => void }[] = [];
+  activeTags.forEach((tag) => {
+    filterChips.push({
+      key: `tag-${tag}`,
+      text: t("board.chip.tag", { value: tag }),
+      onRemove: () => setSelectedTags((prev) => prev.filter((x) => x !== tag)),
+    });
+  });
+  CARD_FIELDS.forEach((name) => {
+    if (!fieldFilters[name]) return;
+    filterChips.push({
+      key: `field-${name}`,
+      text: `${FIELD_ROW_KEYS[name] ? t(FIELD_ROW_KEYS[name]) : name}: ${fieldFilters[name]}`,
+      onRemove: () => setFieldFilters((prev) => ({ ...prev, [name]: "" })),
+    });
+  });
+  (Object.keys(filters) as (keyof ViewFilters)[]).forEach((key) => {
+    if (!filters[key]) return;
+    filterChips.push({
+      key,
+      text: viewChipText(key, filters[key], teams),
+      onRemove: () => setFilters({ ...filters, [key]: "" }),
+    });
+  });
+  if (search.trim()) {
+    filterChips.push({
+      key: "search",
+      text: t("board.chip.search", { value: search.trim() }),
+      onRemove: () => setSearch(""),
+    });
+  }
 
   const toggleCollapsed = (status: string) => {
     setCollapsedColumns((prev) =>
@@ -885,6 +1057,28 @@ export default function Board() {
     loadBoard();
   };
 
+  const handleArchive = async (id: string, archive: boolean) => {
+    if (archive) await api.tickets.archive(id);
+    else await api.tickets.unarchive(id);
+    loadBoard();
+  };
+
+  // Быстрые действия с карточки: доска перечитывается после каждого, даже если запрос не прошёл
+  const runCardAction = async (action: () => Promise<unknown>) => {
+    try {
+      await action();
+    } finally {
+      loadBoard();
+    }
+  };
+
+  const cardActions: CardActions = {
+    onArchive: (ticket) => runCardAction(() => api.tickets.archive(ticket.id)),
+    onDone: (ticket) => runCardAction(() => api.tickets.move(ticket.id, "done")),
+    onPriorityChange: (ticket, priority) => runCardAction(() => api.tickets.update(ticket.id, { priority })),
+    onTagClick: addTagFilter,
+  };
+
   const handleCreate = async (data: TicketInput) => {
     await api.tickets.create(data);
     setCreateForStatus(null);
@@ -909,7 +1103,7 @@ export default function Board() {
           value={selectedProject}
           onChange={(e) => {
             setSelectedProject(e.target.value);
-            setSelectedTag("");
+            setSelectedTags([]);
             setFieldFilters({});
             setFilters(EMPTY_FILTERS);
           }}
@@ -961,17 +1155,17 @@ export default function Board() {
               onDisplayChange={setDisplay}
               teams={teams}
               fieldNames={boardFieldNames(allBoardTickets, display)}
-              onResetFilters={() => {
-                setFilters(EMPTY_FILTERS);
-                setSelectedTag("");
-                setFieldFilters({});
-              }}
+              onResetFilters={resetFilters}
               quickFilters={
                 <>
                   <Row label={t("board.field.tag")}>
-                    <select value={activeTag} onChange={(e) => setSelectedTag(e.target.value)} className={SELECT_CLASS}>
+                    <select
+                      value=""
+                      onChange={(e) => e.target.value && addTagFilter(e.target.value)}
+                      className={SELECT_CLASS}
+                    >
                       <option value="">{t("board.anyTag")}</option>
-                      {boardTags.map((tag) => (
+                      {boardTags.filter((tag) => !activeTags.includes(tag)).map((tag) => (
                         <option key={tag} value={tag}>
                           {tag}
                         </option>
@@ -1022,6 +1216,38 @@ export default function Board() {
         />
       </header>
 
+      {filterChips.length > 0 && (
+        <div className="shrink-0 flex flex-wrap items-center gap-1.5 px-3 sm:px-6 py-2 border-b border-slate-800">
+          {filterChips.map((chip) => (
+            <span
+              key={chip.key}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-xs text-slate-300"
+            >
+              {chip.text}
+              <button
+                type="button"
+                onClick={chip.onRemove}
+                title={t("board.chip.remove")}
+                aria-label={t("board.chip.remove")}
+                className="text-slate-500 hover:text-slate-200 transition-colors"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </span>
+          ))}
+          <button
+            type="button"
+            onClick={() => {
+              resetFilters();
+              setSearch("");
+            }}
+            className="text-xs text-blue-400 hover:text-blue-300 transition-colors"
+          >
+            {t("view.resetFilters")}
+          </button>
+        </div>
+      )}
+
       <div className="flex-1 overflow-x-auto p-6">
         {loading ? (
           <div className="flex items-center justify-center h-full text-slate-600">
@@ -1051,6 +1277,7 @@ export default function Board() {
                     onToggleCollapsed={() => toggleCollapsed(status)}
                     onTicketClick={handleTicketClick}
                     onAddTicket={setCreateForStatus}
+                    actions={cardActions}
                   />
                 ))}
               </div>
@@ -1096,6 +1323,7 @@ export default function Board() {
           }}
           onUpdate={handleUpdate}
           onDelete={handleDelete}
+          onArchive={handleArchive}
         />
       )}
     </div>

@@ -63,6 +63,8 @@ export interface Ticket {
   position: number;
   createdAt: string;
   updatedAt: string;
+  // Set only while the ticket is archived
+  archivedAt?: string;
   projectPrefix: string;
   labels: Label[];
   subtasks: Subtask[];
@@ -151,7 +153,9 @@ export const api = {
   },
 
   tickets: {
-    list: () => request<Ticket[]>("/api/tickets"),
+    // archived: "only" = archived tickets, "include" = both; no value = active tickets only
+    list: (archived?: "only" | "include") =>
+      request<Ticket[]>(`/api/tickets${archived ? `?archived=${archived}` : ""}`),
     get: (id: string) => request<Ticket>(`/api/tickets/${id}`),
     create: (data: TicketInput) =>
       request<Ticket>("/api/tickets", {
@@ -170,6 +174,10 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ status, position }),
       }),
+    archive: (id: string) =>
+      request<Ticket>(`/api/tickets/${id}/archive`, { method: "POST" }),
+    unarchive: (id: string) =>
+      request<Ticket>(`/api/tickets/${id}/unarchive`, { method: "POST" }),
     setFields: (id: string, fields: Record<string, string>) =>
       request<Ticket>(`/api/tickets/${id}/fields`, {
         method: "PUT",
@@ -240,7 +248,9 @@ export const api = {
   },
 
   board: {
-    get: (projectId?: string) =>
-      request<Board>(`/api/board${projectId ? `?projectId=${projectId}` : ""}`),
+    get: (projectId?: string, archived?: "only" | "include") => {
+      const params = [projectId ? `projectId=${projectId}` : "", archived ? `archived=${archived}` : ""].filter(Boolean);
+      return request<Board>(`/api/board${params.length ? `?${params.join("&")}` : ""}`);
+    },
   },
 };

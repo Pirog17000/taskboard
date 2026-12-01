@@ -4,6 +4,9 @@ const it: Record<keyof typeof ru, string> = {
   "ticket.resizeLabel": "Cambia la larghezza del pannello",
   "ticket.resizeHint": "Trascina per cambiare la larghezza. Il doppio clic ripristina la larghezza originale",
   "ticket.duplicateOf": "Duplicato di {key}",
+  "ticket.archive": "Archivia",
+  "ticket.unarchive": "Ripristina dall'archivio",
+  "ticket.archiveHint": "Nascondi il ticket dalla bacheca e dalle liste. Ripristinalo nella sezione «Archivio»",
 
   "ticket.section.description": "Descrizione",
   "ticket.section.questions": "Domande",

@@ -208,6 +208,98 @@ func TestTicketLookupFieldsDependenciesCompact(t *testing.T) {
 	}
 }
 
+func TestArchiveTickets(t *testing.T) {
+	s, _ := newTestStore(t)
+	p, _ := s.CreateProject(models.CreateProjectRequest{Name: "Port", Prefix: "UE"})
+	a := mustTicket(t, s, p.ID, "Первый")
+	b := mustTicket(t, s, p.ID, "Второй")
+	for _, tk := range []*models.Ticket{a, b} {
+		if _, err := s.AddLabelToTicket(tk.ID, "W01:Lamps"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	live, err := s.UpsertLiveCard(models.UpsertLiveRequest{ProjectID: p.ID, LiveID: "build", Title: "Сборка", Progress: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed := func(archived string) []models.Ticket {
+		t.Helper()
+		tickets, err := s.ListTickets(models.TicketFilter{Label: "W01:Lamps", Archived: archived})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tickets
+	}
+	tagShown := func(archived string) bool {
+		t.Helper()
+		labels, err := s.ListLabels(archived)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range labels {
+			if l.Name == "W01:Lamps" {
+				return true
+			}
+		}
+		return false
+	}
+
+	if n, err := s.SetTicketsArchived([]string{a.ID, live.ID}, true); err != nil || n != 1 {
+		t.Fatalf("archive one, live card skipped: n=%d err=%v", n, err)
+	}
+	if got, _ := s.GetTicket(a.ID); got.ArchivedAt == nil {
+		t.Fatal("archivedAt not set on archived ticket")
+	}
+	if got, _ := s.GetTicket(live.ID); got.ArchivedAt != nil {
+		t.Fatal("live card must never be archived")
+	}
+	if n, _ := s.SetTicketsArchived([]string{a.ID}, true); n != 0 {
+		t.Fatalf("ticket already archived must not count, got %d", n)
+	}
+	if got := listed(""); len(got) != 1 || got[0].ID != b.ID {
+		t.Fatalf("default must hide the archived ticket: %+v", got)
+	}
+	if got := listed("only"); len(got) != 1 || got[0].ID != a.ID {
+		t.Fatalf("only must return the archived ticket: %+v", got)
+	}
+	if got := listed("include"); len(got) != 2 {
+		t.Fatalf("include must return both tickets, got %d", len(got))
+	}
+	if !tagShown("") {
+		t.Fatal("tag with an active ticket must stay listed")
+	}
+
+	if n, _ := s.SetTicketsArchived([]string{b.ID}, true); n != 1 {
+		t.Fatalf("archive second, got %d", n)
+	}
+	if got := listed(""); len(got) != 0 {
+		t.Fatalf("default must hide every ticket: %+v", got)
+	}
+	if got := listed("only"); len(got) != 2 {
+		t.Fatalf("only must return both archived tickets, got %d", len(got))
+	}
+	if tagShown("") {
+		t.Fatal("tag whose tickets are all archived must be hidden by default")
+	}
+	if !tagShown("only") || !tagShown("include") {
+		t.Fatal("hidden tag must still be listed with only or include")
+	}
+
+	if n, err := s.SetTicketsArchived([]string{a.ID, b.ID}, false); err != nil || n != 2 {
+		t.Fatalf("unarchive both: n=%d err=%v", n, err)
+	}
+	if got, _ := s.GetTicket(a.ID); got.ArchivedAt != nil {
+		t.Fatal("unarchive must clear archivedAt")
+	}
+	if got := listed(""); len(got) != 2 {
+		t.Fatalf("after unarchive default must show both, got %d", len(got))
+	}
+	if !tagShown("") {
+		t.Fatal("tag must be listed again after unarchive")
+	}
+}
+
 func TestAppendToTicket(t *testing.T) {
 	s, _ := newTestStore(t)
 	p, _ := s.CreateProject(models.CreateProjectRequest{Name: "Port", Prefix: "UE"})

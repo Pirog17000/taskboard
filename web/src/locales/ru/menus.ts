@@ -2,6 +2,7 @@
 export default {
   "nav.board": "Доска",
   "nav.tickets": "Список тикетов",
+  "nav.archive": "Архив",
   "nav.projects": "Проекты",
   "nav.teams": "Команды",
   "nav.settings": "Настройки",
@@ -69,6 +70,7 @@ export default {
   "bulk.tgt.priority": "важность на",
   "bulk.tgt.tag": "добавить тег",
   "bulk.tgt.field": "заполнить поле",
+  "bulk.tgt.archive": "отправить в архив",
   "bulk.tagPlaceholder": "тег (если пусто — возьмётся значение поля)",
   "bulk.fieldPlaceholder": "какое поле",
   "bulk.valuePlaceholder": "значение (если пусто — возьмётся тег)",

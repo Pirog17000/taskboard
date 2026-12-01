@@ -26,7 +26,7 @@ const (
 		t.status, t.priority, t.due_date, t.position, t.created_at, t.updated_at,
 		COALESCE(p.prefix, '') as project_prefix,
 		COALESCE(t.kind, ''), COALESCE(t.live_id, ''), COALESCE(t.progress, 0), COALESCE(t.progress_text, ''),
-		COALESCE(t.live_state, ''), COALESCE(t.live_lines, ''), t.expires_at`
+		COALESCE(t.live_state, ''), COALESCE(t.live_lines, ''), t.expires_at, t.archived_at`
 	ticketFrom = " FROM tickets t LEFT JOIN projects p ON t.project_id = p.id"
 
 	populateChunk = 500
@@ -42,10 +42,15 @@ func scanTickets(rows *sql.Rows) ([]models.Ticket, error) {
 	for rows.Next() {
 		var t models.Ticket
 		var lines string
+		var archivedAt sql.NullTime
 		if err := rows.Scan(&t.ID, &t.ProjectID, &t.TeamID, &t.Number, &t.Title, &t.Description,
 			&t.Status, &t.Priority, &t.DueDate, &t.Position, &t.CreatedAt, &t.UpdatedAt,
-			&t.ProjectPrefix, &t.Kind, &t.LiveID, &t.Progress, &t.ProgressText, &t.LiveState, &lines, &t.ExpiresAt); err != nil {
+			&t.ProjectPrefix, &t.Kind, &t.LiveID, &t.Progress, &t.ProgressText, &t.LiveState, &lines, &t.ExpiresAt, &archivedAt); err != nil {
 			return nil, err
+		}
+		if archivedAt.Valid {
+			at := archivedAt.Time
+			t.ArchivedAt = &at
 		}
 		if lines != "" {
 			json.Unmarshal([]byte(lines), &t.LiveLines)

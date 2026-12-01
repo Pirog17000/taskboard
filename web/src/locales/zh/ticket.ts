@@ -4,6 +4,9 @@ const zh: Record<keyof typeof ru, string> = {
   "ticket.resizeLabel": "调整面板宽度",
   "ticket.resizeHint": "拖动以调整宽度，双击恢复原始宽度",
   "ticket.duplicateOf": "重复项：{key}",
+  "ticket.archive": "归档",
+  "ticket.unarchive": "从归档恢复",
+  "ticket.archiveHint": "从看板和列表中隐藏此工单。可在「归档」部分恢复",
 
   "ticket.section.description": "描述",
   "ticket.section.questions": "问题",

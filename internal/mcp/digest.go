@@ -53,8 +53,8 @@ func isClosedStatus(status string) bool {
 
 // digestOf builds the counts and the one-line list for one tag.
 // Counts cover every ticket; the lines skip done and cancelled unless includeClosed is set.
-func (s *MCPServer) digestOf(label string, includeClosed bool) (tagDigest, error) {
-	tickets, err := s.store.ListTickets(models.TicketFilter{Label: label, Compact: true})
+func (s *MCPServer) digestOf(label, archived string, includeClosed bool) (tagDigest, error) {
+	tickets, err := s.store.ListTickets(models.TicketFilter{Label: label, Archived: archived, Compact: true})
 	if err != nil {
 		return tagDigest{}, err
 	}
@@ -74,24 +74,26 @@ func (s *MCPServer) tagOverview(args json.RawMessage) (any, error) {
 	var a struct {
 		Label         string `json:"label"`
 		IncludeClosed bool   `json:"includeClosed"`
+		Archived      string `json:"archived"`
 	}
 	json.Unmarshal(args, &a)
 	if a.Label == "" {
 		return nil, fmt.Errorf("label is required (a tag name such as W01:Lamps)")
 	}
-	return s.digestOf(a.Label, a.IncludeClosed)
+	return s.digestOf(a.Label, a.Archived, a.IncludeClosed)
 }
 
 func (s *MCPServer) tagsOverview(args json.RawMessage) (any, error) {
 	var a struct {
 		Prefix        string `json:"prefix"`
 		IncludeClosed bool   `json:"includeClosed"`
+		Archived      string `json:"archived"`
 	}
 	json.Unmarshal(args, &a)
 	if a.Prefix == "" {
 		return nil, fmt.Errorf("prefix is required (for example W01:); the whole board is not returned")
 	}
-	labels, err := s.store.ListLabels()
+	labels, err := s.store.ListLabels(a.Archived)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +104,7 @@ func (s *MCPServer) tagsOverview(args json.RawMessage) (any, error) {
 		if !strings.HasPrefix(l.Name, a.Prefix) {
 			continue
 		}
-		d, err := s.digestOf(l.Name, a.IncludeClosed)
+		d, err := s.digestOf(l.Name, a.Archived, a.IncludeClosed)
 		if err != nil {
 			return nil, err
 		}

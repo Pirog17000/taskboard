@@ -50,6 +50,9 @@ const zh: Record<keyof typeof ru, string> = {
   "pages.tickets.loading": "正在加载工单…",
   "pages.tickets.empty": "未找到工单",
 
+  "pages.archive.title": "归档",
+  "pages.archive.empty": "归档为空",
+
 
   "pages.tags.none": "无标签",
 

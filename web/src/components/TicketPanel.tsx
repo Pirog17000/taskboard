@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { X, Trash2, CheckCircle2, Circle, Pencil, Eye } from "lucide-react";
+import { X, Trash2, CheckCircle2, Circle, Pencil, Eye, Archive, ArchiveRestore } from "lucide-react";
 import Markdown from "react-markdown";
 import { api, type Ticket, type TicketInput, type Project, type Team, type Subtask, type Question, type TicketLink } from "../api/client";
 import { STATUSES, statusLabel, priorityLabel } from "../lib/statuses";
@@ -70,6 +70,7 @@ export default function TicketPanel({
   onClose,
   onUpdate,
   onDelete,
+  onArchive,
 }: {
   ticket: Ticket;
   projects: Project[];
@@ -77,6 +78,7 @@ export default function TicketPanel({
   onClose: () => void;
   onUpdate: (id: string, data: TicketInput) => void;
   onDelete: (id: string) => void;
+  onArchive?: (id: string, archive: boolean) => Promise<void>;
 }) {
   const [title, setTitle] = useState(ticket.title);
   const [description, setDescription] = useState(ticket.description);
@@ -330,6 +332,19 @@ export default function TicketPanel({
                 ))}
             </div>
             <div className="flex items-center gap-2">
+              {onArchive && (
+                <button
+                  onClick={() => {
+                    onArchive(ticket.id, !ticket.archivedAt);
+                    onClose();
+                  }}
+                  title={ticket.archivedAt ? t("ticket.unarchive") : t("ticket.archiveHint")}
+                  aria-label={ticket.archivedAt ? t("ticket.unarchive") : t("ticket.archive")}
+                  className="text-slate-500 hover:text-slate-300 transition-colors"
+                >
+                  {ticket.archivedAt ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
+                </button>
+              )}
               <button
                 onClick={() => {
                   onDelete(ticket.id);

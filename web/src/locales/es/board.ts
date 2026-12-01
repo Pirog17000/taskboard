@@ -5,7 +5,7 @@ const es: Record<keyof typeof ru, string> = {
   "board.projectHint": "Qué proyecto mostrar en el tablero",
   "board.allProjects": "Todos los proyectos",
   "board.search": "Buscar ticket…",
-  "board.searchHint": "Busca por número, título y descripción",
+  "board.searchHint": "Busca por número, título, descripción, etiquetas y campos",
   "board.filters": "Filtros",
   "board.filtersAria": "Filtros y orden",
   "board.filtersHint": "Filtros, orden de los tickets y qué mostrar en las tarjetas",
@@ -21,6 +21,9 @@ const es: Record<keyof typeof ru, string> = {
   "board.field.stage": "Etapa",
   "board.anyTag": "cualquiera",
   "board.anyValue": "cualquiera",
+  "board.chip.tag": "Etiqueta: {value}",
+  "board.chip.search": "Búsqueda: {value}",
+  "board.chip.remove": "Quitar filtro",
 
   "board.addToColumn": "Añadir ticket a esta columna",
   "board.collapseColumn": "Contraer columna",
@@ -35,6 +38,12 @@ const es: Record<keyof typeof ru, string> = {
   "board.live.running": "EN CURSO",
   "board.live.done": "HECHO",
   "board.live.error": "ERROR",
+  "board.card.archive": "Archivar",
+  "board.card.archiveHint": "Mover el ticket al archivo",
+  "board.card.done": "Hecho",
+  "board.card.doneHint": "Mover el ticket al estado «Hecho»",
+  "board.card.priorityHint": "Prioridad: cambiar sin abrir el ticket",
+  "board.card.tagHint": "Añadir esta etiqueta a los filtros",
 };
 
 export default es;

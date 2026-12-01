@@ -20,7 +20,7 @@ interface BulkMenuProps {
 }
 
 type SourceKind = "tag" | "field";
-type TargetKind = "status" | "priority" | "tag" | "field";
+type TargetKind = "status" | "priority" | "tag" | "field" | "archive";
 
 interface FormState {
   srcKind: SourceKind;
@@ -56,6 +56,9 @@ function buildOp(f: FormState): BulkOp {
       break;
     case "tag":
       target = { kind: "tag", tag: f.tgtTag };
+      break;
+    case "archive":
+      target = { kind: "archive" };
       break;
     default:
       target = { kind: "field", name: f.tgtField, value: f.tgtValue };
@@ -137,6 +140,7 @@ export default function BulkMenu({ tickets, allTickets, onClose, onDone }: BulkM
         if (patch.update) await api.tickets.update(ticket.id, patch.update);
         if (patch.fields) await api.tickets.setFields(ticket.id, patch.fields);
         if (patch.status) await api.tickets.move(ticket.id, patch.status);
+        if (patch.archive) await api.tickets.archive(ticket.id);
       } catch {
         errors++;
       }
@@ -237,6 +241,7 @@ export default function BulkMenu({ tickets, allTickets, onClose, onDone }: BulkM
             <option value="priority">{t("bulk.tgt.priority")}</option>
             <option value="tag">{t("bulk.tgt.tag")}</option>
             <option value="field">{t("bulk.tgt.field")}</option>
+            <option value="archive">{t("bulk.tgt.archive")}</option>
           </select>
           {form.tgtKind === "status" && (
             <select value={form.tgtStatus} onChange={(e) => set("tgtStatus", e.target.value)} className={SELECT_CLASS}>

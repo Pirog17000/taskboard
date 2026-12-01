@@ -7,13 +7,35 @@ import (
 	"github.com/tcarac/taskboard/internal/models"
 )
 
+// setArchived archives (archived=true) or restores the tickets given by key or ID and prints how many changed.
+func setArchived(refs []string, archived bool) error {
+	store, err := openStore()
+	if err != nil {
+		return err
+	}
+	ids, err := store.ResolveTicketIDs(refs)
+	if err != nil {
+		return err
+	}
+	n, err := store.SetTicketsArchived(ids, archived)
+	if err != nil {
+		return err
+	}
+	if archived {
+		fmt.Printf("Archived %d of %d ticket(s).\n", n, len(ids))
+	} else {
+		fmt.Printf("Restored %d of %d ticket(s).\n", n, len(ids))
+	}
+	return nil
+}
+
 func ticketCommands() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ticket",
 		Short: "Manage tickets",
 	}
 
-	var projectID, status, priority string
+	var projectID, status, priority, archived string
 	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List tickets",
@@ -22,10 +44,14 @@ func ticketCommands() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if archived != "" && archived != "only" && archived != "include" {
+				return fmt.Errorf("--archived must be only or include")
+			}
 			tickets, err := store.ListTickets(models.TicketFilter{
 				ProjectID: projectID,
 				Status:    status,
 				Priority:  priority,
+				Archived:  archived,
 			})
 			if err != nil {
 				return err
@@ -44,6 +70,7 @@ func ticketCommands() *cobra.Command {
 	listCmd.Flags().StringVar(&projectID, "project", "", "filter by project ID")
 	listCmd.Flags().StringVar(&status, "status", "", "filter by status (triage|backlog|todo|in_progress|ready_for_review|done|cancelled)")
 	listCmd.Flags().StringVar(&priority, "priority", "", "filter by priority (urgent|high|medium|low)")
+	listCmd.Flags().StringVar(&archived, "archived", "", "show archived tickets: only|include (default: active only)")
 
 	var createProject, createPriority, createDue, createTeam string
 	createCmd := &cobra.Command{
@@ -123,6 +150,24 @@ func ticketCommands() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(listCmd, createCmd, moveCmd, deleteCmd)
+	archiveCmd := &cobra.Command{
+		Use:   "archive [key]...",
+		Short: "Archive tickets: hidden from the board and lists unless --archived is given",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return setArchived(args, true)
+		},
+	}
+
+	unarchiveCmd := &cobra.Command{
+		Use:   "unarchive [key]...",
+		Short: "Restore archived tickets to the board",
+		Args:  cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return setArchived(args, false)
+		},
+	}
+
+	cmd.AddCommand(listCmd, createCmd, moveCmd, deleteCmd, archiveCmd, unarchiveCmd)
 	return cmd
 }

@@ -2,7 +2,7 @@
 package version
 
 // Version is the current Taskboard release.
-const Version = "0.7.0"
+const Version = "0.8.0"
 
 // RepoURL is the project's home on GitHub, shown in the web UI settings.
 const RepoURL = "https://github.com/Pirog17000/taskboard"

@@ -50,6 +50,9 @@ const it: Record<keyof typeof ru, string> = {
   "pages.tickets.loading": "Caricamento ticket…",
   "pages.tickets.empty": "Nessun ticket trovato",
 
+  "pages.archive.title": "Archivio",
+  "pages.archive.empty": "L'archivio è vuoto",
+
 
   "pages.tags.none": "Senza tag",
 

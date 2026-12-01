@@ -138,7 +138,8 @@ export type BulkTarget =
   | { kind: "status"; status: string }
   | { kind: "priority"; priority: string }
   | { kind: "tag"; tag: string } // для источника-поля пустой tag = взять значение поля
-  | { kind: "field"; name: string; value: string }; // для источника-тега пустой value = взять имя тега
+  | { kind: "field"; name: string; value: string } // для источника-тега пустой value = взять имя тега
+  | { kind: "archive" }; // move the matching tickets to the archive
 
 export interface BulkOp {
   source: BulkSource;
@@ -150,6 +151,7 @@ export interface BulkPatch {
   status?: string;
   update?: TicketInput; // priority, labels (полный список имён)
   fields?: Record<string, string>; // пустая строка удаляет поле
+  archive?: boolean; // move the ticket to the archive
 }
 
 export function sourceMatches(t: Ticket, s: BulkSource): boolean {
@@ -186,6 +188,9 @@ export function bulkPatch(t: Ticket, op: BulkOp): BulkPatch | null {
       if (name && value) fields[name] = value;
       break;
     }
+    case "archive":
+      patch.archive = true;
+      break;
   }
 
   if (op.removeSource) {
@@ -196,7 +201,7 @@ export function bulkPatch(t: Ticket, op: BulkOp): BulkPatch | null {
   if (!sameList(labels, tagNames(t))) patch.update = { ...(patch.update || {}), labels };
   const changedFields = Object.entries(fields).filter(([k, v]) => (t.fields?.[k] || "") !== v);
   if (changedFields.length > 0) patch.fields = Object.fromEntries(changedFields);
-  return patch.status || patch.update || patch.fields ? patch : null;
+  return patch.status || patch.update || patch.fields || patch.archive ? patch : null;
 }
 
 function sameList(a: string[], b: string[]): boolean {

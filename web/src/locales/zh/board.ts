@@ -5,7 +5,7 @@ const zh: Record<keyof typeof ru, string> = {
   "board.projectHint": "选择要在看板上显示的项目",
   "board.allProjects": "所有项目",
   "board.search": "搜索工单…",
-  "board.searchHint": "按编号、标题和描述搜索",
+  "board.searchHint": "按编号、标题、描述、标签和字段搜索",
   "board.filters": "筛选",
   "board.filtersAria": "筛选与排序",
   "board.filtersHint": "筛选条件、工单顺序以及卡片上显示的内容",
@@ -21,6 +21,9 @@ const zh: Record<keyof typeof ru, string> = {
   "board.field.stage": "阶段",
   "board.anyTag": "任意",
   "board.anyValue": "任意",
+  "board.chip.tag": "标签：{value}",
+  "board.chip.search": "搜索：{value}",
+  "board.chip.remove": "移除筛选",
 
   "board.addToColumn": "在此列添加工单",
   "board.collapseColumn": "折叠列",
@@ -35,6 +38,12 @@ const zh: Record<keyof typeof ru, string> = {
   "board.live.running": "运行中",
   "board.live.done": "完成",
   "board.live.error": "出错",
+  "board.card.archive": "归档",
+  "board.card.archiveHint": "将工单移入归档",
+  "board.card.done": "完成",
+  "board.card.doneHint": "将工单移至“完成”状态",
+  "board.card.priorityHint": "优先级：无需打开工单即可修改",
+  "board.card.tagHint": "将此标签添加到筛选条件",
 };
 
 export default zh;

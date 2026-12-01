@@ -3,6 +3,7 @@ import type ru from "../ru/menus";
 const it: Record<keyof typeof ru, string> = {
   "nav.board": "Bacheca",
   "nav.tickets": "Elenco ticket",
+  "nav.archive": "Archivio",
   "nav.projects": "Progetti",
   "nav.teams": "Team",
   "nav.settings": "Impostazioni",
@@ -70,6 +71,7 @@ const it: Record<keyof typeof ru, string> = {
   "bulk.tgt.priority": "imposta la priorità su",
   "bulk.tgt.tag": "aggiungi tag",
   "bulk.tgt.field": "compila campo",
+  "bulk.tgt.archive": "archivia",
   "bulk.tagPlaceholder": "tag (se vuoto, verrà usato il valore del campo)",
   "bulk.fieldPlaceholder": "quale campo",
   "bulk.valuePlaceholder": "valore (se vuoto, verrà usato il tag)",

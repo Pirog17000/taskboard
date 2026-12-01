@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/tcarac/taskboard/internal/db"
 	"github.com/tcarac/taskboard/internal/models"
@@ -72,6 +73,9 @@ func ticketProps(extra map[string]schemaProp) map[string]schemaProp {
 	}
 	return props
 }
+
+// archivedProp is the archived argument of the read tools: archived tickets are hidden unless asked for.
+var archivedProp = schemaProp{Type: "string", Description: "only = archived tickets only; include = active and archived (default: active only)", Enum: []string{"only", "include"}}
 
 type textContent struct {
 	Type string `json:"type"`
@@ -211,6 +215,7 @@ type ticketAck struct {
 	Links           []models.LinkRef  `json:"links,omitempty"`
 	SubtasksDone    int               `json:"subtasksDone,omitempty"`
 	SubtasksTotal   int               `json:"subtasksTotal,omitempty"`
+	ArchivedAt      *time.Time        `json:"archivedAt,omitempty"`
 	QuestionsOpen   int               `json:"questionsOpen,omitempty"`
 	QuestionsTotal  int               `json:"questionsTotal,omitempty"`
 }
@@ -223,7 +228,7 @@ type liveAck struct {
 	State    string `json:"state"`
 }
 
-const ackNote ="Returns a short acknowledgement: key, title, status, tag names, fields, blockedByKeys, openBlockerKeys, links, subtask counts and question counts (questionsOpen/questionsTotal) (use get_ticket for the description)."
+const ackNote = "Returns a short acknowledgement: key, title, status, tag names, fields, blockedByKeys, openBlockerKeys, links, subtask counts and question counts (questionsOpen/questionsTotal), archivedAt when archived (use get_ticket for the description)."
 
 func (s *MCPServer) ack(id string) (any, error) {
 	t, err := s.store.GetTicketCompact(id)
@@ -245,11 +250,57 @@ func (s *MCPServer) ack(id string) (any, error) {
 		SubtasksTotal:   t.SubtasksTotal,
 		QuestionsOpen:   t.QuestionsOpen,
 		QuestionsTotal:  t.QuestionsTotal,
+		ArchivedAt:      t.ArchivedAt,
 	}
 	for _, l := range t.Labels {
 		a.Labels = append(a.Labels, l.Name)
 	}
 	return a, nil
+}
+
+// archiveKeysMax caps the keys listed in an archive or restore answer.
+const archiveKeysMax = 200
+
+// changeArchive archives (archived=true) or restores the tickets given by keys and, when filter has a label or status, the tickets it matches.
+// Live cards and tickets already in the wanted state are skipped; it returns the number changed and up to archiveKeysMax keys.
+func (s *MCPServer) changeArchive(keys []string, filter models.TicketFilter, archived bool) (int, []string, error) {
+	var picked []models.Ticket
+	if len(keys) > 0 {
+		ids, err := s.store.ResolveTicketIDs(keys)
+		if err != nil {
+			return 0, nil, err
+		}
+		listed, err := s.store.GetTicketsByIDs(ids, true)
+		if err != nil {
+			return 0, nil, err
+		}
+		picked = append(picked, listed...)
+	}
+	if filter.Label != "" || filter.Status != "" {
+		filter.Compact = true
+		matched, err := s.store.ListTickets(filter)
+		if err != nil {
+			return 0, nil, err
+		}
+		picked = append(picked, matched...)
+	}
+
+	seen := map[string]bool{}
+	ids := []string{}
+	shown := []string{}
+	for _, t := range picked {
+		isArchived := t.ArchivedAt != nil
+		if seen[t.ID] || t.Kind == models.KindLive || isArchived == archived {
+			continue
+		}
+		seen[t.ID] = true
+		ids = append(ids, t.ID)
+		if len(shown) < archiveKeysMax {
+			shown = append(shown, t.DisplayKey())
+		}
+	}
+	n, err := s.store.SetTicketsArchived(ids, archived)
+	return n, shown, err
 }
 
 func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
@@ -428,6 +479,33 @@ func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
 		}
 		return map[string]bool{"deleted": true}, s.store.DeleteTicket(id)
 
+	case "archive_tickets":
+		var a struct {
+			Keys      []string `json:"keys"`
+			Label     string   `json:"label"`
+			Status    string   `json:"status"`
+			ProjectID string   `json:"projectId"`
+		}
+		json.Unmarshal(args, &a)
+		if len(a.Keys) == 0 && a.Label == "" && a.Status == "" {
+			return nil, fmt.Errorf("give keys, label or status: archive_tickets never archives the whole board")
+		}
+		n, keys, err := s.changeArchive(a.Keys, models.TicketFilter{ProjectID: a.ProjectID, Label: a.Label, Status: a.Status}, true)
+		return map[string]any{"archived": n, "keys": keys}, err
+
+	case "unarchive_tickets":
+		var a struct {
+			Keys      []string `json:"keys"`
+			Label     string   `json:"label"`
+			ProjectID string   `json:"projectId"`
+		}
+		json.Unmarshal(args, &a)
+		if len(a.Keys) == 0 && a.Label == "" {
+			return nil, fmt.Errorf("give keys or label: unarchive_tickets needs a selection")
+		}
+		n, keys, err := s.changeArchive(a.Keys, models.TicketFilter{ProjectID: a.ProjectID, Label: a.Label, Archived: "only"}, false)
+		return map[string]any{"unarchived": n, "keys": keys}, err
+
 	case "append_to_ticket":
 		var a struct {
 			ticketRef
@@ -519,7 +597,11 @@ func (s *MCPServer) callTool(name string, args json.RawMessage) (any, error) {
 		return s.store.GetBoard(a)
 
 	case "list_labels":
-		return s.store.ListLabels()
+		var a struct {
+			Archived string `json:"archived"`
+		}
+		json.Unmarshal(args, &a)
+		return s.store.ListLabels(a.Archived)
 
 	case "create_label":
 		var a models.CreateLabelRequest
@@ -821,8 +903,8 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		// --- Labels (tags for grouping tickets into sections, e.g. "wave 1") ---
 		{
 			Name:        "list_labels",
-			Description: "List all tags (labels). Tags group tickets into sections such as waves or plan stages.",
-			InputSchema: jsonSchema{Type: "object"},
+			Description: "List all tags (labels). Tags group tickets into sections such as waves or plan stages. Archived tickets are hidden unless archived=include or archived=only (a tag whose tickets are all archived is hidden too).",
+			InputSchema: jsonSchema{Type: "object", Properties: map[string]schemaProp{"archived": archivedProp}},
 		},
 		{
 			Name:        "create_label",
@@ -864,34 +946,36 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		{
 			Name: "list_tickets",
 			Description: "List tickets with full data (description, subtasks, questions, fields, links): can be very large. For a short view of one tag use tag_overview; for one section (task text, questions, fields) use ticket_sections. " +
-					"Filter label = a tag name (e.g. W01:Lamps); search does NOT look at tags, it matches key, title and description only. " +
-					"Filters: project, team, status, priority, tag, text search, custom field and readiness. " +
+				"Filter label = a tag name (e.g. W01:Lamps); search does NOT look at tags, it matches key, title and description only. " +
+				"Filters: project, team, status, priority, tag, text search, custom field and readiness. Archived tickets are hidden unless archived=include or archived=only. " +
 				"Each ticket shows blockedBy (IDs), blockedByKeys (e.g. \"UE-80\"), openBlockers (count of blockers not closed, i.e. neither done nor cancelled) and openBlockerKeys. " +
 				"Each ticket also shows links (compact: key and type; for duplicates direction \"out\" = this ticket duplicates the key, \"in\" = the key duplicates this ticket). " +
 				"Use compact=true to save tokens: no description, subtasks and questions only as counts (subtasksDone/subtasksTotal, questionsOpen/questionsTotal).",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
-					"projectId": {Type: "string", Description: "Filter by project ID or project prefix (e.g. UE)"},
-					"teamId":    {Type: "string", Description: "Filter by team ID"},
-					"status":    {Type: "string", Description: "Filter by status", Enum: models.TicketStatuses},
-					"priority":  {Type: "string", Description: "Filter by priority", Enum: []string{"urgent", "high", "medium", "low"}},
-					"label":     {Type: "string", Description: "Filter by tag name or ID, e.g. W01:Lamps (use this, not search, for tags)"},
-					"search":    {Type: "string", Description: "Case-insensitive substring over key, title and description (not tags)"},
-					"field":     {Type: "string", Description: "Custom field filter: \"name=value\" (value compared case-insensitively) or \"name\" (field is present)"},
-					"unblocked": {Type: "boolean", Description: "If true, only tickets whose blockers are all closed (done or cancelled), or that have none"},
-					"compact":   {Type: "boolean", Description: "If true, omit description and return subtasks and questions only as counts (default false)"},
+					"projectId":   {Type: "string", Description: "Filter by project ID or project prefix (e.g. UE)"},
+					"teamId":      {Type: "string", Description: "Filter by team ID"},
+					"status":      {Type: "string", Description: "Filter by status", Enum: models.TicketStatuses},
+					"priority":    {Type: "string", Description: "Filter by priority", Enum: []string{"urgent", "high", "medium", "low"}},
+					"label":       {Type: "string", Description: "Filter by tag name or ID, e.g. W01:Lamps (use this, not search, for tags)"},
+					"search":      {Type: "string", Description: "Case-insensitive substring over key, title and description (not tags)"},
+					"field":       {Type: "string", Description: "Custom field filter: \"name=value\" (value compared case-insensitively) or \"name\" (field is present)"},
+					"unblocked":   {Type: "boolean", Description: "If true, only tickets whose blockers are all closed (done or cancelled), or that have none"},
+					"compact":     {Type: "boolean", Description: "If true, omit description and return subtasks and questions only as counts (default false)"},
 					"includeLive": {Type: "boolean", Description: "If true, also return live progress cards (kind=live, made by upsert_live_card); hidden by default"},
+					"archived":    archivedProp,
 				},
 			},
 		},
 		{
 			Name:        "tag_overview",
-			Description: "ONE tag (e.g. W01:Lamps): counts by status and one line per ticket (key, status, title cut to 100 chars). Done and cancelled tickets are left out of the lines unless includeClosed=true; counts always cover all. Small output: use this to see what is left in a cluster.",
+			Description: "ONE tag (e.g. W01:Lamps): counts by status and one line per ticket (key, status, title cut to 100 chars). Done and cancelled tickets are left out of the lines unless includeClosed=true; counts always cover all. Archived tickets are hidden unless archived=include or archived=only. Small output: use this to see what is left in a cluster.",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
 					"label":         {Type: "string", Description: "Tag name, e.g. W01:Lamps"},
+					"archived":      archivedProp,
 					"includeClosed": {Type: "boolean", Description: "If true, also list done and cancelled tickets (default false)"},
 				},
 				Required: []string{"label"},
@@ -899,11 +983,12 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		},
 		{
 			Name:        "tags_overview",
-			Description: "ALL tags starting with a prefix (e.g. W01:) in ONE call: the same as tag_overview for each tag. A ticket with several matching tags appears under each. Prefix is required; the whole board is never returned.",
+			Description: "ALL tags starting with a prefix (e.g. W01:) in ONE call: the same as tag_overview for each tag. A ticket with several matching tags appears under each. Prefix is required; the whole board is never returned. Archived tickets are hidden unless archived=include or archived=only.",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
 					"prefix":        {Type: "string", Description: "Tag name prefix, e.g. W01:"},
+					"archived":      archivedProp,
 					"includeClosed": {Type: "boolean", Description: "If true, also list done and cancelled tickets (default false)"},
 				},
 				Required: []string{"prefix"},
@@ -928,7 +1013,7 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		},
 		{
 			Name:        "get_ticket",
-			Description: "Get detailed ticket information including subtasks, questions with answers, labels, custom fields, dependencies and links.Accepts the ticket ID or its key (e.g. UE-71).",
+			Description: "Get detailed ticket information including subtasks, questions with answers, labels, custom fields, dependencies and links.Accepts the ticket ID or its key (e.g. UE-71). Archived tickets are returned too (field archivedAt).",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: ticketProps(map[string]schemaProp{
@@ -938,7 +1023,7 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 		},
 		{
 			Name:        "get_tickets",
-			Description: "Get several tickets at once by key (e.g. UE-71) or ID, returned in the given order. Fails if any of them does not exist.",
+			Description: "Get several tickets at once by key (e.g. UE-71) or ID, returned in the given order. Fails if any of them does not exist. Archived tickets are returned too (field archivedAt).",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
@@ -1004,6 +1089,33 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 			InputSchema: jsonSchema{
 				Type:       "object",
 				Properties: ticketProps(nil),
+			},
+		},
+		{
+			Name: "archive_tickets",
+			Description: "Archive tickets: hidden from list_tickets, get_board and the tag views unless archived=include or archived=only; get_ticket still returns them. " +
+				"Give keys (ticket keys such as UE-71) and/or label or status: every ACTIVE ticket matching the label or status (within projectId, if given) is archived too. Live cards are skipped. " +
+				"Refused without keys, label or status. Returns {archived: count, keys}.",
+			InputSchema: jsonSchema{
+				Type: "object",
+				Properties: map[string]schemaProp{
+					"keys":      {Type: "array", Description: "Ticket keys such as UE-71, or ticket IDs", Items: &jsonSchema{Type: "string"}},
+					"label":     {Type: "string", Description: "Tag name or ID: archive its active tickets"},
+					"status":    {Type: "string", Description: "Status: archive the active tickets in this status", Enum: models.TicketStatuses},
+					"projectId": {Type: "string", Description: "Project ID or prefix; narrows label or status"},
+				},
+			},
+		},
+		{
+			Name:        "unarchive_tickets",
+			Description: "Restore archived tickets to the board: give keys and/or label; every ARCHIVED ticket with that label (within projectId, if given) is restored too. Refused without keys or label. Returns {unarchived: count, keys}.",
+			InputSchema: jsonSchema{
+				Type: "object",
+				Properties: map[string]schemaProp{
+					"keys":      {Type: "array", Description: "Ticket keys such as UE-71, or ticket IDs", Items: &jsonSchema{Type: "string"}},
+					"label":     {Type: "string", Description: "Tag name or ID: restore its archived tickets"},
+					"projectId": {Type: "string", Description: "Project ID or prefix; narrows label"},
+				},
 			},
 		},
 		{
@@ -1085,17 +1197,18 @@ func (s *MCPServer) toolDefinitions() []toolDef {
 			Name: "get_board",
 			Description: "WHOLE board in status columns, very large (hundreds of tickets, tens of thousands of characters even with compact=true). " +
 				"Use it only for the full picture. To see one tag (cluster, wave) call tag_overview; for several tags tags_overview; for one section of many tickets ticket_sections. " +
-				"Filter label here means a tag; search does NOT look at tags (it matches key, title and description only).",
+				"Filter label here means a tag; search does NOT look at tags (it matches key, title and description only). Archived tickets are hidden unless archived=include or archived=only.",
 			InputSchema: jsonSchema{
 				Type: "object",
 				Properties: map[string]schemaProp{
-					"projectId": {Type: "string", Description: "Filter by project ID or project prefix, e.g. UE (optional)"},
-					"label":     {Type: "string", Description: "Show only tickets with this tag name or ID (optional)"},
-					"search":    {Type: "string", Description: "Case-insensitive substring over key, title and description (optional)"},
-					"field":     {Type: "string", Description: "Custom field filter: \"name=value\" or \"name\" (optional)"},
-					"unblocked": {Type: "boolean", Description: "If true, only tickets whose blockers are all closed (done or cancelled) (default false)"},
-					"compact":   {Type: "boolean", Description: "If true, omit description and return subtasks and questions only as counts (default false)"},
+					"projectId":   {Type: "string", Description: "Filter by project ID or project prefix, e.g. UE (optional)"},
+					"label":       {Type: "string", Description: "Show only tickets with this tag name or ID (optional)"},
+					"search":      {Type: "string", Description: "Case-insensitive substring over key, title and description (optional)"},
+					"field":       {Type: "string", Description: "Custom field filter: \"name=value\" or \"name\" (optional)"},
+					"unblocked":   {Type: "boolean", Description: "If true, only tickets whose blockers are all closed (done or cancelled) (default false)"},
+					"compact":     {Type: "boolean", Description: "If true, omit description and return subtasks and questions only as counts (default false)"},
 					"includeLive": {Type: "boolean", Description: "If true, also return live progress cards (kind=live); hidden by default"},
+					"archived":    archivedProp,
 				},
 			},
 		},

@@ -260,6 +260,13 @@ func (s *Store) ListTickets(filter models.TicketFilter) ([]models.Ticket, error)
 			}
 		}
 	}
+	switch filter.Archived {
+	case "only":
+		query += " AND t.archived_at IS NOT NULL"
+	case "include": // archived and active tickets alike
+	default:
+		query += " AND t.archived_at IS NULL"
+	}
 	if !filter.IncludeLive {
 		query += " AND COALESCE(t.kind, '') <> 'live'"
 	} else if err := s.SweepExpiredLive(); err != nil {
@@ -480,6 +487,32 @@ func (s *Store) DeleteTicket(id string) error {
 	return err
 }
 
+// SetTicketsArchived archives (archived=true) or restores the tickets in one UPDATE; live cards and tickets already in that state are skipped. It returns the number changed.
+func (s *Store) SetTicketsArchived(ids []string, archived bool) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	now := time.Now()
+	var stamp any // nil clears archived_at
+	toChange := "archived_at IS NOT NULL"
+	if archived {
+		stamp = now
+		toChange = "archived_at IS NULL"
+	}
+	args := []any{stamp, now}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	res, err := s.db.Exec(
+		"UPDATE tickets SET archived_at = ?, updated_at = ? WHERE id IN ("+placeholders(len(ids))+") AND COALESCE(kind, '') <> 'live' AND "+toChange,
+		args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 func (s *Store) GetBoard(filter models.TicketFilter) (*models.Board, error) {
 	tickets, err := s.ListTickets(filter)
 	if err != nil {
@@ -503,8 +536,18 @@ func (s *Store) GetBoard(filter models.TicketFilter) (*models.Board, error) {
 	return board, nil
 }
 
-func (s *Store) ListLabels() ([]models.Label, error) {
-	rows, err := s.db.Query("SELECT id, name, color FROM labels ORDER BY name")
+// ListLabels lists tags by name. archived "" hides a tag whose tickets are all archived, "only" lists tags with an archived ticket, "include" lists all.
+func (s *Store) ListLabels(archived string) ([]models.Label, error) {
+	query := "SELECT id, name, color FROM labels l"
+	switch archived {
+	case "only":
+		query += " WHERE EXISTS (SELECT 1 FROM ticket_labels tl JOIN tickets t ON t.id = tl.ticket_id WHERE tl.label_id = l.id AND t.archived_at IS NOT NULL)"
+	case "include":
+	default:
+		query += " WHERE NOT EXISTS (SELECT 1 FROM ticket_labels tl JOIN tickets t ON t.id = tl.ticket_id WHERE tl.label_id = l.id)" +
+			" OR EXISTS (SELECT 1 FROM ticket_labels tl JOIN tickets t ON t.id = tl.ticket_id WHERE tl.label_id = l.id AND t.archived_at IS NULL)"
+	}
+	rows, err := s.db.Query(query + " ORDER BY name")
 	if err != nil {
 		return nil, err
 	}
@@ -524,7 +567,7 @@ func (s *Store) ListLabels() ([]models.Label, error) {
 // findLabelIDs возвращает ID тегов, подходящих под ссылку: точный ID или имя без учёта регистра
 // (strings.EqualFold корректно работает и с кириллицей, в отличие от SQLite NOCASE).
 func (s *Store) findLabelIDs(ref string) ([]string, error) {
-	labels, err := s.ListLabels()
+	labels, err := s.ListLabels("include") // hidden (fully archived) tags must still resolve by name
 	if err != nil {
 		return nil, err
 	}

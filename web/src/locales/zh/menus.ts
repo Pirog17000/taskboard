@@ -3,6 +3,7 @@ import type ru from "../ru/menus";
 const zh: Record<keyof typeof ru, string> = {
   "nav.board": "看板",
   "nav.tickets": "工单列表",
+  "nav.archive": "归档",
   "nav.projects": "项目",
   "nav.teams": "团队",
   "nav.settings": "设置",
@@ -70,6 +71,7 @@ const zh: Record<keyof typeof ru, string> = {
   "bulk.tgt.priority": "将优先级设为",
   "bulk.tgt.tag": "添加标签",
   "bulk.tgt.field": "填写字段",
+  "bulk.tgt.archive": "移入归档",
   "bulk.tagPlaceholder": "标签（留空则使用字段的值）",
   "bulk.fieldPlaceholder": "字段名称",
   "bulk.valuePlaceholder": "值（留空则使用标签）",

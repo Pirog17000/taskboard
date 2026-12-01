@@ -80,6 +80,8 @@ func (s *Server) setupRoutes(webFS fs.FS) {
 			r.Get("/{id}", s.getTicket)
 			r.Put("/{id}", s.updateTicket)
 			r.Post("/{id}/move", s.moveTicket)
+			r.Post("/{id}/archive", s.archiveTicket)
+			r.Post("/{id}/unarchive", s.unarchiveTicket)
 			r.Delete("/{id}", s.deleteTicket)
 			r.Post("/{id}/subtasks", s.addSubtask)
 			r.Post("/{id}/questions", s.addQuestion)
@@ -292,6 +294,7 @@ func (s *Server) listTickets(w http.ResponseWriter, r *http.Request) {
 		Status:    r.URL.Query().Get("status"),
 		Priority:  r.URL.Query().Get("priority"),
 		Label:     r.URL.Query().Get("label"),
+		Archived:  r.URL.Query().Get("archived"),
 
 		IncludeLive: r.URL.Query().Get("includeLive") == "true",
 	}
@@ -307,7 +310,11 @@ func (s *Server) listTickets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getTicket(w http.ResponseWriter, r *http.Request) {
-	t, err := s.store.GetTicket(chi.URLParam(r, "id"))
+	id, ok := s.resolveTicket(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	t, err := s.store.GetTicket(id)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -387,6 +394,28 @@ func (s *Server) moveTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, t)
+}
+
+// archiveTicket hides the ticket in the path from ordinary lists and answers the ticket.
+func (s *Server) archiveTicket(w http.ResponseWriter, r *http.Request) {
+	s.setTicketArchived(w, r, true)
+}
+
+// unarchiveTicket restores the ticket in the path to the ordinary lists and answers the ticket.
+func (s *Server) unarchiveTicket(w http.ResponseWriter, r *http.Request) {
+	s.setTicketArchived(w, r, false)
+}
+
+func (s *Server) setTicketArchived(w http.ResponseWriter, r *http.Request, archived bool) {
+	id, ok := s.resolveTicket(w, chi.URLParam(r, "id"))
+	if !ok {
+		return
+	}
+	if _, err := s.store.SetTicketsArchived([]string{id}, archived); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.writeTicket(w, id)
 }
 
 func (s *Server) deleteTicket(w http.ResponseWriter, r *http.Request) {
@@ -631,7 +660,7 @@ func (s *Server) deleteQuestion(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listLabels(w http.ResponseWriter, r *http.Request) {
-	labels, err := s.store.ListLabels()
+	labels, err := s.store.ListLabels(r.URL.Query().Get("archived"))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -719,6 +748,7 @@ func (s *Server) getBoard(w http.ResponseWriter, r *http.Request) {
 	board, err := s.store.GetBoard(models.TicketFilter{
 		ProjectID: r.URL.Query().Get("projectId"),
 		Label:     r.URL.Query().Get("label"),
+		Archived:  r.URL.Query().Get("archived"),
 
 		IncludeLive: true,
 	})

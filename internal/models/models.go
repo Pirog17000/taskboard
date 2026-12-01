@@ -62,6 +62,7 @@ type Ticket struct {
 	Position    float64    `json:"position"`
 	CreatedAt   time.Time  `json:"createdAt"`
 	UpdatedAt   time.Time  `json:"updatedAt"`
+	ArchivedAt  *time.Time `json:"archivedAt,omitempty"`
 
 	// Populated fields (not stored directly)
 	ProjectPrefix string     `json:"projectPrefix,omitempty"`
@@ -279,6 +280,7 @@ type TicketFilter struct {
 	Field     string // "имя=значение" или "имя" (поле задано)
 	Unblocked bool   // только тикеты, у которых все блокирующие тикеты закрыты (done или cancelled)
 	Compact   bool   // без описания, подзадачи только счётчиками
+	Archived  string // "" = active only, "only" = archived only, "include" = both
 
 	IncludeLive bool // вместе с живыми карточками (по умолчанию они скрыты)
 }

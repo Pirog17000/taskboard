@@ -1,5 +1,6 @@
 import type { Ticket } from "../api/client";
 import { t, type TKey } from "./i18n";
+import { tagNames } from "./tags";
 
 // Поля, которые показываются на карточке и доступны как быстрые фильтры; остальные видны в панели тикета.
 export const CARD_FIELDS = ["class", "stage"] as const;
@@ -13,14 +14,18 @@ export function ticketKey(ticket: Ticket): string {
   return `${ticket.projectPrefix}-${ticket.number}`;
 }
 
-// Подстрока без учёта регистра в ключе, заголовке или описании.
+// Case-insensitive substring over key, title, description, tags and fields (name, value, "name=value", "name: value").
 export function matchesSearch(ticket: Ticket, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  return (
-    ticketKey(ticket).toLowerCase().includes(q) ||
-    ticket.title.toLowerCase().includes(q) ||
-    (ticket.description || "").toLowerCase().includes(q)
+  const fieldTexts = Object.entries(ticket.fields || {}).flatMap(([name, value]) => [
+    name,
+    value,
+    `${name}=${value}`,
+    `${name}: ${value}`,
+  ]);
+  return [ticketKey(ticket), ticket.title, ticket.description || "", ...tagNames(ticket), ...fieldTexts].some((text) =>
+    text.toLowerCase().includes(q)
   );
 }
 

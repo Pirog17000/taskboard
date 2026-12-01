@@ -5,6 +5,7 @@ import {
   FolderKanban,
   Users,
   Ticket,
+  Archive,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
@@ -15,6 +16,7 @@ const navItems: { to: string; icon: typeof LayoutDashboard; labelKey: TKey }[] =
   // По частоте использования: доска и список тикетов — каждый день, проекты и команды — при настройке.
   { to: "/", icon: LayoutDashboard, labelKey: "nav.board" },
   { to: "/tickets", icon: Ticket, labelKey: "nav.tickets" },
+  { to: "/archive", icon: Archive, labelKey: "nav.archive" },
   { to: "/projects", icon: FolderKanban, labelKey: "nav.projects" },
   { to: "/teams", icon: Users, labelKey: "nav.teams" },
 ];
